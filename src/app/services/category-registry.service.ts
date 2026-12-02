@@ -406,29 +406,83 @@ export class CategoryRegistryService {
       label: 'Bills & Statements',
       icon: 'receipt_long',
       badgeColor: '#059669',
-      description: 'Credit card statements, utility bills, and payment due reminders',
+      description: 'Credit card statements, utility bills, PayPal payments, and TruMark transfers',
       priority: 85,
       viewTemplate: 'bills_ledger',
       match: (email: RawEmailMessage) => {
         const combined = `${email.subject} ${email.snippet} ${email.bodyText}`;
+        if (/\bzelle\b/i.test(combined)) {
+          return false;
+        }
+        const fromEmail = email.fromEmail.toLowerCase();
+        const fromName = email.fromName.toLowerCase();
+
+        const isPayPalSender =
+          fromEmail.includes('paypal.com') || fromName.includes('paypal');
+        const isPayPalPayment =
+          (isPayPalSender &&
+            /\b(receipt for your payment|you sent a payment|you paid|automatic payment|preapproved payment|payment to|authorized a payment|money sent|invoice|paid \$|usd)\b/i.test(
+              combined
+            )) ||
+          /\b(receipt for your payment|paypal payment|you sent a payment)\b/i.test(
+            email.subject
+          );
+        if (isPayPalPayment) {
+          return true;
+        }
+
+        const isTruMark =
+          fromEmail.includes('trumark') ||
+          fromName.includes('trumark') ||
+          /\btrumark\b/i.test(`${email.subject} ${email.snippet}`);
+        const isTruMarkTransfer =
+          isTruMark &&
+          /\b(transfer|external transfer|internal transfer|bill pay|payment|withdrawal|ach|scheduled transfer|funds transfer)\b/i.test(
+            combined
+          );
+        if (isTruMarkTransfer) {
+          return true;
+        }
+
         return /\b(statement is ready|payment due|bill is ready|amount due|minimum payment|autopay scheduled|credit card statement|monthly statement|upcoming payment|utility bill|invoice due)\b/i.test(
           combined
         );
       },
       enrich: (email: RawEmailMessage) => {
         const combined = `${email.subject}\n${email.bodyText}\n${email.snippet}`;
+        const fromEmail = email.fromEmail.toLowerCase();
+        const fromName = email.fromName.toLowerCase();
+        const isPayPal =
+          fromEmail.includes('paypal.com') ||
+          fromName.includes('paypal') ||
+          /\bpaypal\b/i.test(email.subject);
+        const isTruMark =
+          fromEmail.includes('trumark') ||
+          fromName.includes('trumark') ||
+          /\btrumark\b/i.test(combined);
+
         const amountMatch =
-          combined.match(/(?:amount due|statement balance|new balance|total due|payment amount)\s*:?\s*\$(\d[\d,]*\.\d{2})/i) ||
-          combined.match(/\$(\d[\d,]*\.\d{2})/);
+          combined.match(
+            /(?:amount due|statement balance|new balance|total due|payment amount|transfer amount|amount|you sent|you paid)\s*:?\s*\$(\d[\d,]*\.\d{2})/i
+          ) ||
+          combined.match(/\$(\d[\d,]*\.\d{2})/) ||
+          combined.match(/\b(\d[\d,]*\.\d{2})\s*USD\b/i);
         const dueMatch = combined.match(
-          /(?:due date|payment due|due on|due by|scheduled for)\s*:?\s*([A-Za-z]+\s+\d{1,2}(?:,\s*\d{4})?|\d{1,2}\/\d{1,2}\/\d{2,4})/i
+          /(?:due date|payment due|due on|due by|scheduled for|transfer date|payment date|processed on)\s*:?\s*([A-Za-z]+\s+\d{1,2}(?:,\s*\d{4})?|\d{1,2}\/\d{1,2}\/\d{2,4})/i
         );
         const minMatch = combined.match(/minimum payment\s*(?:due)?\s*:?\s*(\$\d[\d,]*\.\d{2})/i);
         const last4Match = combined.match(/(?:ending in|account|card)\s*(?:\.{2,}|x+|\*|-)?\s*(\d{4})\b/i);
-        const autopay = /\b(autopay|automatic payment|auto-pay)\b/i.test(combined) && !/\bautopay is off\b/i.test(combined);
+        const autopay =
+          /\b(autopay|automatic payment|auto-pay|scheduled transfer|recurring transfer)\b/i.test(
+            combined
+          ) && !/\bautopay is off\b/i.test(combined);
 
         let status: BillPaymentStatus = 'Due Soon';
-        if (/\b(payment received|thank you for your payment|paid in full)\b/i.test(combined)) {
+        if (
+          /\b(payment received|thank you for your payment|paid in full|receipt for your payment|you sent a payment|you paid|payment completed|transfer completed|transfer processed|has been processed|has been completed)\b/i.test(
+            combined
+          )
+        ) {
           status = 'Paid';
         } else if (/\b(past due|overdue|late)\b/i.test(combined)) {
           status = 'Overdue';
@@ -437,7 +491,11 @@ export class CategoryRegistryService {
         }
 
         let billType: BillMetadata['billType'] = 'Credit Card';
-        if (/\b(electric|water|gas|internet|fios|fiber|con edison|utility)\b/i.test(combined)) {
+        if (isPayPal) {
+          billType = 'PayPal Payment';
+        } else if (isTruMark) {
+          billType = 'Bank Transfer';
+        } else if (/\b(electric|water|gas|internet|fios|fiber|con edison|utility)\b/i.test(combined)) {
           billType = 'Utility';
         } else if (/\b(invoice)\b/i.test(combined)) {
           billType = 'Invoice';
@@ -445,17 +503,33 @@ export class CategoryRegistryService {
           billType = 'Subscription';
         }
 
+        let billerName = this.cleanSenderBrand(email.fromName, email.fromEmail);
+        if (isPayPal) {
+          const recipientMatch = combined.match(
+            /(?:payment to|paid)\s+([A-Za-z0-9][A-Za-z0-9 &.,'-]{1,40}?)(?:\s+(?:of|for|on|\$)|\n|\r|$)/i
+          );
+          billerName = recipientMatch
+            ? `PayPal — ${recipientMatch[1].trim()}`
+            : 'PayPal';
+        } else if (isTruMark) {
+          billerName = 'TruMark Financial';
+        }
+
         const rawAmount = amountMatch ? amountMatch[1] : '0.00';
         const numeric = parseFloat(rawAmount.replace(/,/g, '')) || 0;
         const urlMatch = combined.match(/https?:\/\/[^\s"'<>]+/i);
 
         const billMeta: BillMetadata = {
-          billerName: this.cleanSenderBrand(email.fromName, email.fromEmail),
+          billerName,
           billType,
           accountLast4: last4Match ? last4Match[1] : undefined,
           amountDue: `$${rawAmount}`,
           amountNumeric: numeric,
-          dueDate: dueMatch ? dueMatch[1] : 'Upcoming',
+          dueDate: dueMatch
+            ? dueMatch[1]
+            : status === 'Paid'
+            ? 'Completed'
+            : 'Upcoming',
           minimumPayment: minMatch ? minMatch[1] : undefined,
           autopay,
           status,

@@ -857,4 +857,81 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     expect(reply.categoryId).toBe('notifications');
     expect(reply.notificationMeta?.statusBadge).toBe('Reply');
   });
+
+  it('should classify PayPal payments and TruMark transfers as bills', () => {
+    const registry = TestBed.inject(CategoryRegistryService);
+
+    const paypal = registry.categorize({
+      id: 'pp_1',
+      threadId: 'th_pp1',
+      accountId: 'acct_commerce',
+      accountEmail: 'nick.shopping@gmail.com',
+      fromName: 'service@paypal.com',
+      fromEmail: 'service@paypal.com',
+      toEmail: 'nick.shopping@gmail.com',
+      subject: 'Receipt for your payment to DigitalOcean',
+      snippet: 'You sent a payment of $24.00 USD to DigitalOcean.',
+      bodyText: 'Receipt for your payment to DigitalOcean\nAmount: $24.00 USD\nPayment Date: Nov 16, 2026',
+      bodyHtml: '',
+      timestamp: '2026-11-16T11:20:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {},
+    });
+    expect(paypal.categoryId).toBe('bills');
+    expect(paypal.billMeta?.billType).toBe('PayPal Payment');
+    expect(paypal.billMeta?.billerName).toBe('PayPal — DigitalOcean');
+    expect(paypal.billMeta?.amountDue).toBe('$24.00');
+    expect(paypal.billMeta?.status).toBe('Paid');
+
+    const trumark = registry.categorize({
+      id: 'tm_1',
+      threadId: 'th_tm1',
+      accountId: 'acct_commerce',
+      accountEmail: 'nick.shopping@gmail.com',
+      fromName: 'TruMark Financial Credit Union',
+      fromEmail: 'alerts@trumarkonline.org',
+      toEmail: 'nick.shopping@gmail.com',
+      subject: 'External Transfer Completed — Account ending in 7742',
+      snippet: 'Your TruMark Financial transfer of $350.00 has been processed.',
+      bodyText: 'Transfer Amount: $350.00\nTransfer Date: Nov 16, 2026\nAccount ending in 7742',
+      bodyHtml: '',
+      timestamp: '2026-11-16T10:15:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {},
+    });
+    expect(trumark.categoryId).toBe('bills');
+    expect(trumark.billMeta?.billType).toBe('Bank Transfer');
+    expect(trumark.billMeta?.billerName).toBe('TruMark Financial');
+    expect(trumark.billMeta?.amountDue).toBe('$350.00');
+    expect(trumark.billMeta?.accountLast4).toBe('7742');
+    expect(trumark.billMeta?.status).toBe('Paid');
+
+    // PayPal promotional emails should NOT be categorized as bills
+    const paypalPromo = registry.categorize({
+      id: 'pp_promo',
+      threadId: 'th_ppp',
+      accountId: 'acct_commerce',
+      accountEmail: 'nick.shopping@gmail.com',
+      fromName: 'PayPal',
+      fromEmail: 'paypal@mail.paypal.com',
+      toEmail: 'nick.shopping@gmail.com',
+      subject: 'Earn 3% cash back this holiday season',
+      snippet: 'Activate your special offer today.',
+      bodyText: 'Earn 3% cash back when you shop this holiday season.',
+      bodyHtml: '',
+      timestamp: '2026-11-16T10:00:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: { 'list-unsubscribe': '<https://paypal.com/unsub>' },
+    });
+    expect(paypalPromo.categoryId).not.toBe('bills');
+  });
 });

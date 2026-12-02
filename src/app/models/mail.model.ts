@@ -122,7 +122,13 @@ export type BillPaymentStatus = 'Due Soon' | 'Overdue' | 'Autopay Scheduled' | '
 
 export interface BillMetadata {
   billerName: string;
-  billType: 'Credit Card' | 'Utility' | 'Subscription' | 'Invoice';
+  billType:
+    | 'Credit Card'
+    | 'Utility'
+    | 'Subscription'
+    | 'Invoice'
+    | 'PayPal Payment'
+    | 'Bank Transfer';
   accountLast4?: string;
   amountDue: string;
   amountNumeric: number;
