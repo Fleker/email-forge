@@ -91,10 +91,26 @@
         color="primary"
         (click)="gmailService.syncAllAccounts()"
         [disabled]="gmailService.isSyncing()"
-        matTooltip="Fetch latest inbox state via Gmail REST API"
+        [matTooltip]="
+          gmailService.syncError()
+            ? 'Sync error: ' + gmailService.syncError()
+            : 'Paginate and fetch all unread inbox emails across all connected accounts'
+        "
       >
         <mat-icon>sync</mat-icon>
-        {{ gmailService.isSyncing() ? 'Syncing...' : 'Sync' }}
+        @if (gmailService.isSyncing()) {
+          @if (gmailService.syncProgress(); as prog) {
+            {{
+              prog.messagesTotal > 0
+                ? 'Syncing ' + prog.messagesFetched + '/' + prog.messagesTotal + '...'
+                : 'Syncing...'
+            }}
+          } @else {
+            Syncing...
+          }
+        } @else {
+          Sync
+        }
       </button>
     </div>
   </mat-toolbar>

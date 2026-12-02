@@ -37,6 +37,14 @@ export interface OAuthClientConfig {
   redirectUri: string;
 }
 
+export interface SyncProgress {
+  accountsCompleted: number;
+  accountsTotal: number;
+  pagesFetched: number;
+  messagesFetched: number;
+  messagesTotal: number;
+}
+
 export interface RawEmailMessage {
   id: string;
   threadId: string;

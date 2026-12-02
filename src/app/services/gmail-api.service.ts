@@ -7,6 +7,7 @@ import {
   OutboundEmailRequest,
   RawEmailMessage,
   SentEmailRecord,
+  SyncProgress,
 } from '../models/mail.model';
 import { CategoryRegistryService } from './category-registry.service';
 
@@ -34,6 +35,7 @@ export class GmailApiService {
   readonly rawMessages = signal<RawEmailMessage[]>(this.loadCachedMessages());
   readonly sentMessages = signal<SentEmailRecord[]>([]);
   readonly isSyncing = signal<boolean>(false);
+  readonly syncProgress = signal<SyncProgress | null>(null);
   readonly lastSyncTime = signal<string | null>(null);
   readonly syncError = signal<string | null>(null);
 
@@ -230,58 +232,178 @@ export class GmailApiService {
   async syncAllAccounts(): Promise<void> {
     this.isSyncing.set(true);
     this.syncError.set(null);
+    const liveAccounts = this.accounts().filter((a) => !a.isDemo);
+    this.syncProgress.set({
+      accountsCompleted: 0,
+      accountsTotal: liveAccounts.length,
+      pagesFetched: 0,
+      messagesFetched: 0,
+      messagesTotal: 0,
+    });
+
+    const errors: string[] = [];
     try {
-      const liveAccounts = this.accounts().filter((a) => !a.isDemo);
       await Promise.all(
-        liveAccounts.map((acct) => this.syncAccountMessages(acct))
+        liveAccounts.map(async (acct) => {
+          try {
+            await this.syncAccountMessages(acct);
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : String(err);
+            errors.push(`${acct.email}: ${msg}`);
+          } finally {
+            this.syncProgress.update((p) =>
+              p ? { ...p, accountsCompleted: p.accountsCompleted + 1 } : p
+            );
+          }
+        })
       );
+      if (errors.length > 0) {
+        this.syncError.set(errors.join('; '));
+      }
       this.lastSyncTime.set(new Date().toLocaleTimeString());
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.syncError.set(msg);
     } finally {
       this.isSyncing.set(false);
+      this.syncProgress.set(null);
     }
   }
 
   async syncAccountMessages(account: GmailAccount): Promise<void> {
     if (account.isDemo) return;
     const token = await this.ensureValidAccessToken(account);
-    const listUrl =
-      'https://gmail.googleapis.com/gmail/v1/users/me/messages?q=in:inbox&maxResults=35';
-    const listRes = await fetch(listUrl, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!listRes.ok) {
-      throw new Error(`Failed to list messages for ${account.email}`);
-    }
-    const listData = await listRes.json();
-    const messageRefs: Array<{ id: string; threadId: string }> =
-      listData.messages || [];
 
-    const fetchedMessages = await Promise.all(
-      messageRefs.map(async (ref) => {
-        const msgRes = await fetch(
-          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${ref.id}?format=full`,
-          {
-            headers: { Authorization: `Bearer ${token}` },
-          }
+    // 1. Paginate through ALL unread inbox messages using nextPageToken
+    const allRefs: Array<{ id: string; threadId: string }> = [];
+    const seenIds = new Set<string>();
+    let pageToken: string | undefined;
+
+    do {
+      const params = new URLSearchParams({
+        q: 'in:inbox is:unread',
+        maxResults: '100',
+      });
+      if (pageToken) {
+        params.set('pageToken', pageToken);
+      }
+
+      const listUrl = `https://gmail.googleapis.com/gmail/v1/users/me/messages?${params.toString()}`;
+      const listRes = await this.fetchWithRetry(listUrl, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!listRes.ok) {
+        throw new Error(
+          `Failed to list messages for ${account.email} (HTTP ${listRes.status})`
         );
-        if (!msgRes.ok) return null;
-        const msgJson = await msgRes.json();
-        return this.parseGmailApiMessage(msgJson, account);
-      })
-    );
+      }
 
-    const validNew = fetchedMessages.filter(
-      (m): m is RawEmailMessage => m !== null
-    );
-    const otherAccountMessages = this.rawMessages().filter(
-      (m) => m.accountId !== account.id
-    );
-    const merged = [...otherAccountMessages, ...validNew];
-    this.rawMessages.set(merged);
-    this.saveCachedMessages(merged);
+      const listData = await listRes.json();
+      const pageRefs: Array<{ id: string; threadId: string }> =
+        listData.messages || [];
+      let newlyDiscovered = 0;
+      for (const ref of pageRefs) {
+        if (ref?.id && !seenIds.has(ref.id)) {
+          seenIds.add(ref.id);
+          allRefs.push(ref);
+          newlyDiscovered++;
+        }
+      }
+
+      pageToken = listData.nextPageToken || undefined;
+      this.syncProgress.update((p) =>
+        p
+          ? {
+              ...p,
+              pagesFetched: p.pagesFetched + 1,
+              messagesTotal: p.messagesTotal + newlyDiscovered,
+            }
+          : p
+      );
+    } while (pageToken);
+
+    // 2. Reuse cached immutable payloads for already-synced unread messages
+    const existingById = new Map<string, RawEmailMessage>();
+    for (const msg of this.rawMessages()) {
+      if (msg.accountId === account.id) {
+        existingById.set(msg.id, msg);
+      }
+    }
+
+    const reusedMessages: RawEmailMessage[] = [];
+    const refsToFetch: Array<{ id: string; threadId: string }> = [];
+    for (const ref of allRefs) {
+      const cached = existingById.get(ref.id);
+      if (cached) {
+        reusedMessages.push({ ...cached, unread: true, archived: false });
+      } else {
+        refsToFetch.push(ref);
+      }
+    }
+
+    if (reusedMessages.length > 0) {
+      this.syncProgress.update((p) =>
+        p
+          ? { ...p, messagesFetched: p.messagesFetched + reusedMessages.length }
+          : p
+      );
+    }
+
+    // 3. Fetch missing full message payloads in rate-limit-friendly concurrent batches
+    const FETCH_BATCH_SIZE = 12;
+    const fetchedMessages: RawEmailMessage[] = [];
+
+    for (let i = 0; i < refsToFetch.length; i += FETCH_BATCH_SIZE) {
+      const batch = refsToFetch.slice(i, i + FETCH_BATCH_SIZE);
+      const batchResults = await Promise.all(
+        batch.map(async (ref) => {
+          const msgRes = await this.fetchWithRetry(
+            `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(ref.id)}?format=full`,
+            {
+              headers: { Authorization: `Bearer ${token}` },
+            }
+          );
+          if (!msgRes.ok) return null;
+          const msgJson = await msgRes.json();
+          return this.parseGmailApiMessage(msgJson, account);
+        })
+      );
+
+      for (const parsed of batchResults) {
+        if (parsed) {
+          fetchedMessages.push(parsed);
+        }
+      }
+
+      this.syncProgress.update((p) =>
+        p ? { ...p, messagesFetched: p.messagesFetched + batch.length } : p
+      );
+    }
+
+    // 4. Atomically merge this account's full unread list with all other accounts
+    const accountUnreadMessages = [...reusedMessages, ...fetchedMessages];
+    this.rawMessages.update((current) => {
+      const otherAccountMessages = current.filter(
+        (m) => m.accountId !== account.id
+      );
+      return [...otherAccountMessages, ...accountUnreadMessages];
+    });
+    this.saveCachedMessages(this.rawMessages());
+  }
+
+  private async fetchWithRetry(
+    url: string,
+    init: RequestInit,
+    maxRetries = 3
+  ): Promise<Response> {
+    let attempt = 0;
+    while (true) {
+      const res = await fetch(url, init);
+      if ((res.status === 429 || res.status === 503) && attempt < maxRetries) {
+        const delayMs = 250 * Math.pow(2, attempt);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        attempt++;
+        continue;
+      }
+      return res;
+    }
   }
 
   async archiveEmail(emailId: string): Promise<void> {
