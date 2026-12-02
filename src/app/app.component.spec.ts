@@ -1069,4 +1069,55 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     expect(pacEmail.categoryId).toBe('fundraisers');
     expect(pacEmail.fundraiserMeta?.campaignType).toBe('PAC / Party');
   });
+
+  it('should separate editorial Newsletters from Marketing Promotions', () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    const app = fixture.componentInstance;
+    const registry = TestBed.inject(CategoryRegistryService);
+
+    app.selectCategory('newsletters');
+    expect(app.activeViewTemplate()).toBe('newsletters_reader');
+    expect(app.activeEmails().map((e) => e.raw.id)).toEqual([
+      'msg_news_1',
+      'msg_news_2',
+    ]);
+
+    app.selectCategory('promotions');
+    expect(app.activeViewTemplate()).toBe('promotions_deals');
+    expect(app.activeEmails().length).toBe(2);
+
+    const bestBuy = app.activeEmails().find((e) => e.raw.id === 'msg_promo_bestbuy')!;
+    expect(bestBuy.categoryId).toBe('promotions');
+    expect(bestBuy.promotionMeta?.brand).toBe('Best Buy Deals');
+    expect(bestBuy.promotionMeta?.offerHighlight).toBe('30% OFF');
+    expect(bestBuy.promotionMeta?.promoCode).toBe('AUDIO30');
+    expect(bestBuy.promotionMeta?.expiresNote?.toLowerCase()).toContain('ends tonight');
+
+    const targetPromo = app.activeEmails().find((e) => e.raw.id === 'msg_promo_target')!;
+    expect(targetPromo.categoryId).toBe('promotions');
+    expect(targetPromo.promotionMeta?.offerHighlight).toBe('SAVE 25%');
+
+    // A generic marketing email without Gmail CATEGORY_PROMOTIONS label still classifies as promotions
+    const unlabeledPromo = registry.categorize({
+      id: 'promo_unlabeled',
+      threadId: 'th_pu',
+      accountId: 'acct_commerce',
+      accountEmail: 'nick.shopping@gmail.com',
+      fromName: 'REI Co-op',
+      fromEmail: 'offers@notices.rei.com',
+      toEmail: 'nick.shopping@gmail.com',
+      subject: 'Limited-time offer: 20% off one full-price item',
+      snippet: 'Use promo code GEAR20 to save 20% off today.',
+      bodyText: 'Members save 20% off one full-price item. Promo code: GEAR20.',
+      bodyHtml: '',
+      timestamp: '2026-11-16T08:30:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: { 'list-unsubscribe': '<https://rei.com/unsub>' },
+    });
+    expect(unlabeledPromo.categoryId).toBe('promotions');
+    expect(unlabeledPromo.promotionMeta?.promoCode).toBe('GEAR20');
+  });
 });

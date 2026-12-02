@@ -133,6 +133,9 @@ export class AppComponent implements OnInit {
         item.taskMeta?.deadline || '',
         item.fundraiserMeta?.organization || '',
         item.fundraiserMeta?.campaignType || '',
+        item.promotionMeta?.brand || '',
+        item.promotionMeta?.promoCode || '',
+        item.promotionMeta?.offerHighlight || '',
         item.notificationMeta?.repoOrProject || '',
         item.twoFactorMeta?.code || '',
       ]
@@ -442,6 +445,12 @@ export class AppComponent implements OnInit {
     event?.stopPropagation();
     await this.writeToClipboard(trackingNumber);
     this.notify(`Copied tracking number ${trackingNumber}`);
+  }
+
+  async copyPromoCode(promoCode: string, event?: Event): Promise<void> {
+    event?.stopPropagation();
+    await this.writeToClipboard(promoCode);
+    this.notify(`Copied promo code ${promoCode}`);
   }
 
   buildExportableMessageJson(email: CategorizedEmail): string {

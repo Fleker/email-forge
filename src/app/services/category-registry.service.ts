@@ -14,6 +14,7 @@ import {
   NotificationMetadata,
   OrderDeliveryStatus,
   OrderMetadata,
+  PromotionMetadata,
   RawEmailMessage,
   TaskMetadata,
   TaskPriority,
@@ -36,6 +37,7 @@ export class CategoryRegistryService {
     this.createNotificationsPlugin(),
     this.createFundraisersPlugin(),
     this.createNewslettersPlugin(),
+    this.createPromotionsPlugin(),
   ];
 
   readonly customRules = signal<CustomCategoryRule[]>(this.loadCustomRules());
@@ -1113,22 +1115,23 @@ export class CategoryRegistryService {
       label: 'Newsletters',
       icon: 'newspaper',
       badgeColor: '#2563eb',
-      description: 'Substack, Medium, digests, and long-form reading with 1-click Archive & Forward',
-      priority: 60,
+      description: 'Substack, Medium, editorial digests, and long-form reading',
+      priority: 62,
       viewTemplate: 'newsletters_reader',
       match: (email: RawEmailMessage) => {
+        if (this.isKnownNewsletterPlatform(email)) {
+          return true;
+        }
+        if (this.isPromotionalEmail(email)) {
+          return false;
+        }
         const hasUnsubscribe = Boolean(email.headers['list-unsubscribe']);
-        const from = `${email.fromName} ${email.fromEmail}`.toLowerCase();
-        const isNewsletterDomain =
-          from.includes('substack.com') ||
-          from.includes('medium.com') ||
-          from.includes('beehiiv.com') ||
-          from.includes('buttondown.email') ||
-          from.includes('tldrnewsletter.com') ||
-          from.includes('newsletter') ||
-          from.includes('digest') ||
-          from.includes('weekly');
-        return hasUnsubscribe || isNewsletterDomain;
+        const fromAndSubject = `${email.fromName} ${email.fromEmail} ${email.subject}`.toLowerCase();
+        const isEditorialNewsletter =
+          /\b(newsletter|digest|weekly|roundup|briefing|dispatch|edition|issue\s*#?\d+|journal|bulletin|essay)\b/i.test(
+            fromAndSubject
+          );
+        return isEditorialNewsletter || hasUnsubscribe;
       },
       enrich: (email: RawEmailMessage) => {
         const text = email.bodyText || email.snippet;
@@ -1155,6 +1158,111 @@ export class CategoryRegistryService {
         return { newsletterMeta };
       },
     };
+  }
+
+  private createPromotionsPlugin(): CategoryPlugin {
+    return {
+      id: 'promotions',
+      label: 'Marketing & Promos',
+      icon: 'local_offer',
+      badgeColor: '#9333ea',
+      description: 'Retail sales, discount codes, coupons, and commercial marketing blasts',
+      priority: 55,
+      viewTemplate: 'promotions_deals',
+      match: (email: RawEmailMessage) => this.isPromotionalEmail(email),
+      enrich: (email: RawEmailMessage) => {
+        const textOnly = `${email.subject}\n${email.bodyText || email.snippet}`;
+        const combined = `${textOnly}\n${email.bodyHtml}`;
+
+        const offerMatch =
+          textOnly.match(/\b((?:up to\s+)?\d{1,2}%\s*off)\b/i) ||
+          textOnly.match(/\b(save\s+(?:up to\s+)?(?:\$\d[\d,]*|\d{1,2}%))(?=$|[\s.,!])/i) ||
+          textOnly.match(/\b(earn\s+\d{1,2}%\s*cash\s*back)\b/i) ||
+          textOnly.match(/\b(free shipping|buy one get one|bogo|flash sale|clearance|deal of the day)\b/i);
+
+        const codeMatch = textOnly.match(
+          /\b(?:promo code|coupon code|discount code|use code|enter code|code)\s*[:#]?\s*([A-Z0-9]{4,18})\b/i
+        );
+        const promoCode =
+          codeMatch && !/^(is|for|the|now|today|here|save|off|your)$/i.test(codeMatch[1])
+            ? codeMatch[1].toUpperCase()
+            : undefined;
+
+        const expiresMatch = textOnly.match(
+          /\b(ends tonight|expires tonight|today only|this weekend|limited[- ]time|ends\s+[A-Za-z]+\s+\d{1,2}|through\s+[A-Za-z]+)\b/i
+        );
+
+        const unsubHeader = email.headers['list-unsubscribe'] || '';
+        const unsubMatch =
+          unsubHeader.match(/<(https?:\/\/[^>]+)>/i) ||
+          combined.match(/https?:\/\/[^\s"'<>]*unsubscribe[^\s"'<>]*/i);
+
+        const allUrls = Array.from(
+          combined.matchAll(/https?:\/\/[^\s"'<>]+/gi),
+          (m) => m[0]
+        );
+        const shopUrl = allUrls.find((u) => !/unsubscribe|optout|preferences/i.test(u));
+
+        const promotionMeta: PromotionMetadata = {
+          brand: this.cleanSenderBrand(email.fromName, email.fromEmail),
+          offerHighlight: offerMatch ? offerMatch[1].trim().toUpperCase() : undefined,
+          promoCode,
+          expiresNote: expiresMatch ? expiresMatch[1].trim() : undefined,
+          shopUrl,
+          unsubscribeUrl: unsubMatch ? unsubMatch[1] || unsubMatch[0] : undefined,
+        };
+        return { promotionMeta };
+      },
+    };
+  }
+
+  private isKnownNewsletterPlatform(email: RawEmailMessage): boolean {
+    const from = `${email.fromName} ${email.fromEmail}`.toLowerCase();
+    return (
+      from.includes('substack.com') ||
+      from.includes('medium.com') ||
+      from.includes('beehiiv.com') ||
+      from.includes('buttondown.email') ||
+      from.includes('ghost.io') ||
+      from.includes('revue.email') ||
+      from.includes('tldrnewsletter.com') ||
+      from.includes('morningbrew.com') ||
+      from.includes('stratechery.com') ||
+      from.includes('readwise.io') ||
+      from.includes('feedbin.com')
+    );
+  }
+
+  private isPromotionalEmail(email: RawEmailMessage): boolean {
+    if (email.labels.includes('CATEGORY_PROMOTIONS')) {
+      return true;
+    }
+
+    const fromEmail = email.fromEmail.toLowerCase();
+    const combined = `${email.subject} ${email.snippet} ${email.bodyText}`;
+
+    const hasPromoPattern =
+      /\b(?:\d{1,2}%\s*off|save\s+(?:up to\s+)?(?:\$\d+|\d{1,2}%)|promo code|coupon code|discount code|use code\s+[A-Z0-9]{4,}|flash sale|limited[- ]time offer|free shipping|shop now|shop the sale|clearance|black friday|cyber monday|exclusive offer|special offer|deal of the day|bogo|buy one get one|last chance to save|ends tonight|expires tonight|earn\s+\d{1,2}%\s*cash\s*back|redeem now|member exclusive|doorbuster|weekly ad|spring sale|summer sale|holiday sale)(?=$|[\s.,!?:;)])/i.test(
+        combined
+      );
+    if (hasPromoPattern) {
+      return true;
+    }
+
+    const hasMarketingSender =
+      /^(deals|offers|promo|promotions|marketing|sales|store|shop|rewards|specials)@/i.test(
+        fromEmail
+      ) ||
+      /@(?:em|email|emailinfo|e|mail|promo|offers|deals|marketing)\./i.test(fromEmail);
+    const hasUnsubscribe = Boolean(email.headers['list-unsubscribe']);
+
+    return (
+      hasMarketingSender &&
+      hasUnsubscribe &&
+      /\b(sale|save|shop|deal|offer|off|discount|reward|cash back|new arrivals|gift|bonus)\b/i.test(
+        combined
+      )
+    );
   }
 
   private extractSchemaOrgJsonLd(html: string): Partial<OrderMetadata> | null {

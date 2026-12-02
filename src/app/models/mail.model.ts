@@ -8,7 +8,8 @@ export type BuiltInCategoryId =
   | 'events'
   | 'notifications'
   | 'fundraisers'
-  | 'newsletters';
+  | 'newsletters'
+  | 'promotions';
 
 export type CategoryId = BuiltInCategoryId | string;
 
@@ -23,6 +24,7 @@ export type CategoryViewTemplate =
   | 'notifications_rollup'
   | 'fundraisers_deck'
   | 'newsletters_reader'
+  | 'promotions_deals'
   | 'custom_cards';
 
 export interface GmailAccount {
@@ -195,12 +197,22 @@ export interface FundraiserMetadata {
   unsubscribeUrl?: string;
 }
 
+export interface PromotionMetadata {
+  brand: string;
+  offerHighlight?: string;
+  promoCode?: string;
+  expiresNote?: string;
+  shopUrl?: string;
+  unsubscribeUrl?: string;
+}
+
 export interface CategorizedEmail {
   raw: RawEmailMessage;
   categoryId: CategoryId;
   orderMeta?: OrderMetadata;
   notificationMeta?: NotificationMetadata;
   newsletterMeta?: NewsletterMetadata;
+  promotionMeta?: PromotionMetadata;
   fundraiserMeta?: FundraiserMetadata;
   twoFactorMeta?: TwoFactorMetadata;
   billMeta?: BillMetadata;

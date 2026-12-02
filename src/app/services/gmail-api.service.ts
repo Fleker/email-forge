@@ -1574,6 +1574,52 @@ export class GmailApiService {
         },
       },
 
+      // 6c. Marketing & Promotions
+      {
+        id: 'msg_promo_bestbuy',
+        threadId: 'th_promo_bb',
+        accountId: 'acct_commerce',
+        accountEmail: 'nick.shopping@gmail.com',
+        fromName: 'Best Buy Deals',
+        fromEmail: 'deals@emailinfo.bestbuy.com',
+        toEmail: 'nick.shopping@gmail.com',
+        subject: 'Flash Sale: 30% Off Noise-Canceling Headphones — Ends Tonight!',
+        snippet: 'Save up to 30% off top headphones. Use code AUDIO30 at checkout before midnight.',
+        bodyText:
+          'Flash Sale — Ends Tonight!\nSave 30% off select headphones and studio monitors.\nUse code AUDIO30 at checkout.\nShop now: https://www.bestbuy.com/site/deals',
+        bodyHtml: '',
+        timestamp: '2026-11-16T09:15:00Z',
+        unread: true,
+        starred: false,
+        archived: false,
+        labels: ['INBOX', 'UNREAD', 'CATEGORY_PROMOTIONS'],
+        headers: {
+          'list-unsubscribe': '<https://www.bestbuy.com/unsubscribe>',
+        },
+      },
+      {
+        id: 'msg_promo_target',
+        threadId: 'th_promo_target',
+        accountId: 'acct_commerce',
+        accountEmail: 'nick.shopping@gmail.com',
+        fromName: 'Target Weekly Ad',
+        fromEmail: 'targetnews@em.target.com',
+        toEmail: 'nick.shopping@gmail.com',
+        subject: 'Save 25% on Home & Kitchen Essentials this weekend',
+        snippet: 'Shop Target Circle member exclusive offers with free shipping over $35.',
+        bodyText:
+          'Member Exclusive Deals!\nSave 25% on Home & Kitchen Essentials this weekend + free shipping.\nhttps://www.target.com/c/top-deals',
+        bodyHtml: '',
+        timestamp: '2026-11-15T17:30:00Z',
+        unread: true,
+        starred: false,
+        archived: false,
+        labels: ['INBOX', 'UNREAD', 'CATEGORY_PROMOTIONS'],
+        headers: {
+          'list-unsubscribe': '<https://www.target.com/unsubscribe>',
+        },
+      },
+
       // 7. Direct / Human Inbox
       {
         id: 'msg_inbox_1',
