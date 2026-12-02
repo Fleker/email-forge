@@ -480,4 +480,48 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     );
     expect(iframe).toBeTruthy();
   });
+
+  it('should collapse emails in list views by default and allow expanding individually or all at once', () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(app.activeEmails().length).toBeGreaterThan(0);
+    expect(compiled.querySelectorAll('.email-expanded-body').length).toBe(0);
+
+    // Click first collapsed row to expand
+    const firstRow = compiled.querySelector('.email-collapsed-row') as HTMLElement;
+    expect(firstRow).toBeTruthy();
+    firstRow.click();
+    fixture.detectChanges();
+    expect(compiled.querySelectorAll('.email-expanded-body').length).toBe(1);
+
+    // Click again to collapse
+    firstRow.click();
+    fixture.detectChanges();
+    expect(compiled.querySelectorAll('.email-expanded-body').length).toBe(0);
+
+    // Expand All then Collapse All
+    app.toggleExpandAllVisible();
+    fixture.detectChanges();
+    expect(app.allVisibleExpanded()).toBeTrue();
+    expect(compiled.querySelectorAll('.email-expanded-body').length).toBe(
+      app.activeEmails().length
+    );
+
+    app.toggleExpandAllVisible();
+    fixture.detectChanges();
+    expect(app.allVisibleExpanded()).toBeFalse();
+    expect(compiled.querySelectorAll('.email-expanded-body').length).toBe(0);
+
+    // Works in category list views (e.g., orders) and resets on category switch
+    app.selectCategory('orders');
+    fixture.detectChanges();
+    expect(compiled.querySelectorAll('.email-expanded-body').length).toBe(0);
+    app.toggleEmailExpanded(app.activeEmails()[0]);
+    fixture.detectChanges();
+    expect(compiled.querySelectorAll('.email-expanded-body').length).toBe(1);
+    expect(app.activeEmails()[0].raw.unread).toBeFalse();
+  });
 });

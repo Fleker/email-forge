@@ -66,6 +66,7 @@ export class AppComponent implements OnInit {
   readonly selectedCategoryId = signal<CategoryId>('all');
   readonly searchQuery = signal<string>('');
   readonly selectedEmailId = signal<string | null>(null);
+  readonly expandedEmailIds = signal<Set<string>>(new Set());
 
   // Modals state
   readonly showOAuthModal = signal<boolean>(false);
@@ -186,6 +187,13 @@ export class AppComponent implements OnInit {
     return plugin?.viewTemplate || 'custom_cards';
   });
 
+  // Whether every email currently visible in the active list is expanded
+  readonly allVisibleExpanded = computed<boolean>(() => {
+    const list = this.activeEmails();
+    const expanded = this.expandedEmailIds();
+    return list.length > 0 && list.every((item) => expanded.has(item.raw.id));
+  });
+
   // Grouped notifications by repository/project
   readonly notificationGroups = computed<NotificationRepoGroup[]>(() => {
     const items = this.activeEmails().filter(
@@ -289,9 +297,59 @@ export class AppComponent implements OnInit {
     }
   }
 
-  selectCategory(categoryId: CategoryId): void {
+  selectCategory(categoryId: CategoryId, event?: Event): void {
+    event?.stopPropagation();
     this.selectedCategoryId.set(categoryId);
     this.selectedEmailId.set(null);
+    this.expandedEmailIds.set(new Set());
+  }
+
+  isEmailExpanded(emailId: string): boolean {
+    return this.expandedEmailIds().has(emailId);
+  }
+
+  toggleEmailExpanded(email: CategorizedEmail, event?: Event): void {
+    event?.stopPropagation();
+    const currentlyExpanded = this.expandedEmailIds().has(email.raw.id);
+    this.expandedEmailIds.update((prev) => {
+      const next = new Set(prev);
+      if (currentlyExpanded) {
+        next.delete(email.raw.id);
+      } else {
+        next.add(email.raw.id);
+      }
+      return next;
+    });
+    if (!currentlyExpanded && email.raw.unread) {
+      this.gmailService.markAsRead(email.raw.id);
+    }
+  }
+
+  expandAllVisible(): void {
+    const next = new Set(this.expandedEmailIds());
+    for (const item of this.activeEmails()) {
+      next.add(item.raw.id);
+    }
+    this.expandedEmailIds.set(next);
+  }
+
+  collapseAllVisible(): void {
+    const visibleIds = new Set(this.activeEmails().map((e) => e.raw.id));
+    this.expandedEmailIds.update((prev) => {
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (!visibleIds.has(id)) next.add(id);
+      }
+      return next;
+    });
+  }
+
+  toggleExpandAllVisible(): void {
+    if (this.allVisibleExpanded()) {
+      this.collapseAllVisible();
+    } else {
+      this.expandAllVisible();
+    }
   }
 
   selectEmail(email: CategorizedEmail): void {
