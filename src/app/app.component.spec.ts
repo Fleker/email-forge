@@ -107,7 +107,7 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
 
     app.selectCategory('orders');
     expect(app.activeViewTemplate()).toBe('orders_tracker');
-    expect(app.ordersSummary().total).toBe(3);
+    expect(app.ordersSummary().total).toBe(4);
 
     app.selectCategory('notifications');
     expect(app.activeViewTemplate()).toBe('notifications_rollup');
@@ -551,5 +551,64 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     app.toggleEmailExpanded(target);
     fixture.detectChanges();
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('Copy JSON');
+  });
+
+  it('should classify Target orders and Drive Up pickups as orders while ignoring Target promos', () => {
+    const registry = TestBed.inject(CategoryRegistryService);
+    const baseMsg: RawEmailMessage = {
+      id: 'target_1',
+      threadId: 'th_t1',
+      accountId: 'acct_commerce',
+      accountEmail: 'nick.shopping@gmail.com',
+      fromName: 'Target',
+      fromEmail: 'orders@oe.target.com',
+      toEmail: 'nick.shopping@gmail.com',
+      subject: 'We got your order #9012837465123',
+      snippet: 'Thanks for your Target order.',
+      bodyText: 'Order #9012837465123\nTotal: $46.82',
+      bodyHtml: '',
+      timestamp: '2026-11-16T14:45:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {},
+    };
+
+    const confirmed = registry.categorize(baseMsg);
+    expect(confirmed.categoryId).toBe('orders');
+    expect(confirmed.orderMeta?.merchant).toBe('Target');
+    expect(confirmed.orderMeta?.orderNumber).toBe('9012837465123');
+
+    const pickup = registry.categorize({
+      ...baseMsg,
+      id: 'target_2',
+      subject: 'Ready for pickup!',
+      snippet: 'Your Target Drive Up order is ready at the store.',
+      bodyText: 'Your order is ready for Drive Up at Brooklyn Atlantic Ave.',
+    });
+    expect(pickup.categoryId).toBe('orders');
+    expect(pickup.orderMeta?.status).toBe('Ready for Pickup');
+
+    const shipped = registry.categorize({
+      ...baseMsg,
+      id: 'target_3',
+      subject: 'On its way! Arriving tomorrow',
+      snippet: 'Your Target package is on its way.',
+      bodyText: 'Carrier: FedEx\nTracking number: 771122334455',
+    });
+    expect(shipped.categoryId).toBe('orders');
+    expect(shipped.orderMeta?.status).toBe('Shipped');
+
+    const targetPromo = registry.categorize({
+      ...baseMsg,
+      id: 'target_promo',
+      fromEmail: 'targetnews@em.target.com',
+      subject: 'Save 25% on patio furniture this weekend!',
+      snippet: 'Shop Target Circle deals and save big.',
+      bodyText: 'Shop now and save 25% off patio furniture.',
+      headers: { 'list-unsubscribe': '<https://target.com/unsub>' },
+    });
+    expect(targetPromo.categoryId).not.toBe('orders');
   });
 });

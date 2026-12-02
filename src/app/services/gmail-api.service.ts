@@ -1091,6 +1091,26 @@ export class GmailApiService {
         labels: ['INBOX'],
         headers: {},
       },
+      {
+        id: 'msg_order_target',
+        threadId: 'th_order_target',
+        accountId: 'acct_commerce',
+        accountEmail: 'nick.shopping@gmail.com',
+        fromName: 'Target',
+        fromEmail: 'orders@oe.target.com',
+        toEmail: 'nick.shopping@gmail.com',
+        subject: 'We got your order #9012837465123',
+        snippet: 'Thanks for shopping at Target! Your items are being prepared for Drive Up.',
+        bodyText:
+          'We got your order!\nOrder #9012837465123\nItem: Good & Gather Cold Brew Coffee + Household Essentials\nTotal: $46.82\nEstimated delivery: Ready for pickup today',
+        bodyHtml: '',
+        timestamp: '2026-11-16T14:45:00Z',
+        unread: true,
+        starred: false,
+        archived: false,
+        labels: ['INBOX', 'UNREAD'],
+        headers: {},
+      },
 
       // 3. Bills & Statements
       {

@@ -203,15 +203,30 @@ export class CategoryRegistryService {
         if (/"@type"\s*:\s*"(Order|ParcelDelivery)"/i.test(email.bodyHtml)) {
           return true;
         }
+        const fromEmail = email.fromEmail.toLowerCase();
         const subject = email.subject.toLowerCase();
         const combined = `${email.subject} ${email.snippet}`.toLowerCase();
+
+        const isTargetOrder =
+          fromEmail.includes('oe.target.com') ||
+          fromEmail.includes('orders@target.com') ||
+          (fromEmail.includes('target.com') &&
+            !fromEmail.includes('em.target.com') &&
+            /\b(order|pickup|drive up|on its way|arriving|shipped|delivered|receipt|target circle 360|shipt)\b/i.test(
+              combined
+            ));
+        if (isTargetOrder) {
+          return true;
+        }
+
         const orderSubjectPattern =
-          /\b(order confirmed|your order|has shipped|out for delivery|delivered|shipment|tracking number|package from|dispatch confirmation)\b/i;
+          /\b(order confirmed|we got your order|thanks for your order|your order|has shipped|on its way|ready for pickup|ready for drive up|out for delivery|delivered|shipment|tracking number|package from|dispatch confirmation)\b/i;
         const trackingIdPattern = /\b(1Z[A-Z0-9]{16}|TBA\d{10,15})\b/;
         return orderSubjectPattern.test(subject) || trackingIdPattern.test(combined);
       },
       enrich: (email: RawEmailMessage) => {
         const combined = `${email.subject}\n${email.bodyText}\n${email.snippet}`;
+        const fromEmail = email.fromEmail.toLowerCase();
         const jsonLdOrder = this.extractSchemaOrgJsonLd(email.bodyHtml);
 
         const orderNumMatch =
@@ -247,9 +262,11 @@ export class CategoryRegistryService {
         let status: OrderDeliveryStatus = 'Ordered';
         if (/\bdelivered\b/i.test(email.subject) || /\bhas been delivered\b/i.test(combined)) {
           status = 'Delivered';
+        } else if (/\b(ready for pickup|ready for drive up|order pickup is ready)\b/i.test(combined)) {
+          status = 'Ready for Pickup';
         } else if (/\bout for delivery\b/i.test(combined)) {
           status = 'Out for Delivery';
-        } else if (/\b(shipped|in transit|on the way|dispatched)\b/i.test(combined) || trackingNumber) {
+        } else if (/\b(shipped|in transit|on the way|on its way|dispatched)\b/i.test(combined) || trackingNumber) {
           status = 'Shipped';
         }
 
@@ -260,14 +277,25 @@ export class CategoryRegistryService {
           combined.match(/(\$\d[\d,]*\.\d{2})/);
         const itemMatch = combined.match(/(?:item|product|contents?)\s*:?\s*([^\n\r.]{4,70})/i);
 
+        const defaultMerchant = fromEmail.includes('target.com')
+          ? 'Target'
+          : this.cleanSenderBrand(email.fromName, email.fromEmail);
+
         const orderMeta: OrderMetadata = {
-          merchant: jsonLdOrder?.merchant || this.cleanSenderBrand(email.fromName, email.fromEmail),
+          merchant: jsonLdOrder?.merchant || defaultMerchant,
           orderNumber: jsonLdOrder?.orderNumber || (orderNumMatch ? orderNumMatch[1] : `ORD-${email.id.slice(-6).toUpperCase()}`),
           carrier,
           trackingNumber,
           trackingUrl: jsonLdOrder?.trackingUrl || this.buildCarrierTrackingUrl(carrier, trackingNumber),
           status,
-          estimatedDelivery: etaMatch ? etaMatch[1].trim() : status === 'Delivered' ? 'Delivered' : 'In Transit',
+          estimatedDelivery:
+            etaMatch
+              ? etaMatch[1].trim()
+              : status === 'Delivered'
+              ? 'Delivered'
+              : status === 'Ready for Pickup'
+              ? 'Ready for Store Pickup / Drive Up'
+              : 'In Transit',
           totalAmount: jsonLdOrder?.totalAmount || (totalMatch ? totalMatch[1] : undefined),
           itemsSummary: jsonLdOrder?.itemsSummary || (itemMatch ? itemMatch[1].trim() : email.subject),
         };

@@ -233,7 +233,9 @@ export class AppComponent implements OnInit {
         o.orderMeta?.status === 'Ordered' || o.orderMeta?.status === 'Shipped'
     ).length;
     const outForDelivery = orders.filter(
-      (o) => o.orderMeta?.status === 'Out for Delivery'
+      (o) =>
+        o.orderMeta?.status === 'Out for Delivery' ||
+        o.orderMeta?.status === 'Ready for Pickup'
     ).length;
     const delivered = orders.filter(
       (o) => o.orderMeta?.status === 'Delivered'
@@ -603,6 +605,7 @@ export class AppComponent implements OnInit {
       case 'Shipped':
         return 2;
       case 'Out for Delivery':
+      case 'Ready for Pickup':
         return 3;
       case 'Delivered':
         return 4;

@@ -73,7 +73,12 @@ export interface RawEmailMessage {
   headers: Record<string, string>;
 }
 
-export type OrderDeliveryStatus = 'Ordered' | 'Shipped' | 'Out for Delivery' | 'Delivered';
+export type OrderDeliveryStatus =
+  | 'Ordered'
+  | 'Shipped'
+  | 'Out for Delivery'
+  | 'Ready for Pickup'
+  | 'Delivered';
 
 export interface OrderMetadata {
   merchant: string;

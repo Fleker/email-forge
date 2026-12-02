@@ -494,7 +494,8 @@
     background: #dcfce7;
     color: #15803d;
   }
-  &[data-status='Out for Delivery'] {
+  &[data-status='Out for Delivery'],
+  &[data-status='Ready for Pickup'] {
     background: #fef3c7;
     color: #b45309;
   }
