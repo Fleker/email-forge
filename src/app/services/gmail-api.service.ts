@@ -1111,6 +1111,34 @@ export class GmailApiService {
         labels: ['INBOX', 'UNREAD'],
         headers: {},
       },
+      {
+        id: 'msg_order_usps_informed',
+        threadId: 'th_order_usps',
+        accountId: 'acct_personal',
+        accountEmail: 'nick.personal@gmail.com',
+        fromName: 'USPS Informed Delivery',
+        fromEmail: 'USPSInformeddelivery@email.informeddelivery.usps.com',
+        toEmail: 'nick.personal@gmail.com',
+        subject: 'Your Daily Digest',
+        snippet: 'You have 2 mailpieces and 1 package arriving today. Tracking: 9400111899223847102934.',
+        bodyText:
+          'USPS Informed Delivery Daily Digest\nYou have 2 mailpieces and 1 package arriving today.\nPackage tracking: 9400111899223847102934\nView your dashboard at https://informeddelivery.usps.com/',
+        bodyHtml:
+          `<div style="font-family:Inter,sans-serif;">
+            <p><strong>USPS® Informed Delivery Daily Digest</strong></p>
+            <p>You have <strong>2 mailpieces</strong> and <strong>1 package</strong> arriving today.</p>
+            <img alt="USPS Mailpiece Scan Preview" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='420' height='130' viewBox='0 0 420 130'%3E%3Crect width='420' height='130' rx='8' fill='%23f1f5f9' stroke='%23cbd5e1'/%3E%3Crect x='20' y='20' width='120' height='12' rx='4' fill='%2394a3b8'/%3E%3Crect x='20' y='38' width='90' height='8' rx='3' fill='%23cbd5e1'/%3E%3Crect x='345' y='18' width='52' height='36' rx='4' fill='%231d4ed8'/%3E%3Ctext x='371' y='40' text-anchor='middle' fill='white' font-family='sans-serif' font-size='11' font-weight='700'%3EUSPS%3C/text%3E%3Crect x='130' y='74' width='160' height='12' rx='4' fill='%23475569'/%3E%3Crect x='130' y='92' width='120' height='8' rx='3' fill='%2394a3b8'/%3E%3C/svg%3E" style="border-radius:8px;margin:8px 0;" />
+            <p>Package Tracking: <code>9400111899223847102934</code></p>
+          </div>`,
+        timestamp: '2026-11-16T12:30:00Z',
+        unread: true,
+        starred: false,
+        archived: false,
+        labels: ['INBOX', 'UNREAD'],
+        headers: {
+          'list-unsubscribe': '<https://informeddelivery.usps.com/unsubscribe>',
+        },
+      },
 
       // 3. Bills & Statements
       {

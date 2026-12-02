@@ -107,7 +107,7 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
 
     app.selectCategory('orders');
     expect(app.activeViewTemplate()).toBe('orders_tracker');
-    expect(app.ordersSummary().total).toBe(4);
+    expect(app.ordersSummary().total).toBe(5);
 
     app.selectCategory('notifications');
     expect(app.activeViewTemplate()).toBe('notifications_rollup');
@@ -610,5 +610,61 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
       headers: { 'list-unsubscribe': '<https://target.com/unsub>' },
     });
     expect(targetPromo.categoryId).not.toBe('orders');
+  });
+
+  it('should classify USPS Informed Delivery daily digests as Orders & Packages', () => {
+    const registry = TestBed.inject(CategoryRegistryService);
+    const digest = registry.categorize({
+      id: 'usps_1',
+      threadId: 'th_u1',
+      accountId: 'acct_personal',
+      accountEmail: 'nick.personal@gmail.com',
+      fromName: 'USPS Informed Delivery',
+      fromEmail: 'USPSInformeddelivery@email.informeddelivery.usps.com',
+      toEmail: 'nick.personal@gmail.com',
+      subject: 'Your Daily Digest',
+      snippet: 'You have 3 mailpieces and 1 package arriving today.',
+      bodyText: 'You have 3 mailpieces and 1 package arriving today. Tracking 9400111899223847102934.',
+      bodyHtml: '',
+      timestamp: '2026-11-16T12:30:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {
+        'list-unsubscribe': '<https://informeddelivery.usps.com/unsubscribe>',
+      },
+    });
+
+    expect(digest.categoryId).toBe('orders');
+    expect(digest.orderMeta?.merchant).toBe('USPS Informed Delivery');
+    expect(digest.orderMeta?.carrier).toBe('USPS');
+    expect(digest.orderMeta?.trackingNumber).toBe('9400111899223847102934');
+    expect(digest.orderMeta?.status).toBe('Out for Delivery');
+    expect(digest.orderMeta?.itemsSummary).toContain('3 mailpieces & 1 package');
+
+    const mailOnlyDigest = registry.categorize({
+      id: 'usps_2',
+      threadId: 'th_u2',
+      accountId: 'acct_personal',
+      accountEmail: 'nick.personal@gmail.com',
+      fromName: 'USPS Informed Delivery',
+      fromEmail: 'USPSInformeddelivery@email.informeddelivery.usps.com',
+      toEmail: 'nick.personal@gmail.com',
+      subject: 'Your Daily Digest',
+      snippet: 'There are 2 mailpieces coming to your mailbox soon.',
+      bodyText: 'There are 2 mailpieces coming to your mailbox soon.',
+      bodyHtml: '',
+      timestamp: '2026-11-16T12:30:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {},
+    });
+    expect(mailOnlyDigest.categoryId).toBe('orders');
+    expect(mailOnlyDigest.orderMeta?.trackingUrl).toBe(
+      'https://informeddelivery.usps.com/'
+    );
   });
 });

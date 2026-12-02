@@ -204,8 +204,19 @@ export class CategoryRegistryService {
           return true;
         }
         const fromEmail = email.fromEmail.toLowerCase();
+        const fromName = email.fromName.toLowerCase();
         const subject = email.subject.toLowerCase();
         const combined = `${email.subject} ${email.snippet}`.toLowerCase();
+
+        const isUspsInformedDelivery =
+          fromEmail.includes('informeddelivery.usps.com') ||
+          fromName.includes('informed delivery') ||
+          /\b(usps\s+informed\s+delivery|informed delivery daily digest)\b/i.test(
+            `${email.fromName} ${email.subject} ${email.snippet}`
+          );
+        if (isUspsInformedDelivery) {
+          return true;
+        }
 
         const isTargetOrder =
           fromEmail.includes('oe.target.com') ||
@@ -227,6 +238,13 @@ export class CategoryRegistryService {
       enrich: (email: RawEmailMessage) => {
         const combined = `${email.subject}\n${email.bodyText}\n${email.snippet}`;
         const fromEmail = email.fromEmail.toLowerCase();
+        const fromName = email.fromName.toLowerCase();
+        const isUspsInformedDelivery =
+          fromEmail.includes('informeddelivery.usps.com') ||
+          fromName.includes('informed delivery') ||
+          /\b(usps\s+informed\s+delivery|informed delivery daily digest)\b/i.test(
+            `${email.fromName} ${email.subject} ${email.snippet}`
+          );
         const jsonLdOrder = this.extractSchemaOrgJsonLd(email.bodyHtml);
 
         const orderNumMatch =
@@ -234,6 +252,7 @@ export class CategoryRegistryService {
           combined.match(/#(\d{3}-\d{7}-\d{7}|\d{5,15})/);
         const upsMatch = combined.match(/\b(1Z[A-Z0-9]{16})\b/);
         const amazonMatch = combined.match(/\b(TBA\d{10,15})\b/);
+        const uspsTrackingMatch = combined.match(/\b(9[2-5]\d{18,20})\b/);
         const genericTrackingMatch = combined.match(
           /tracking\s*(?:#|number|id)?\s*[:#]?\s*([A-Z0-9]{9,24})\b/i
         );
@@ -246,6 +265,10 @@ export class CategoryRegistryService {
         } else if (amazonMatch) {
           carrier = 'Amazon';
           trackingNumber = amazonMatch[1];
+        } else if (isUspsInformedDelivery || uspsTrackingMatch) {
+          carrier = 'USPS';
+          trackingNumber =
+            trackingNumber || uspsTrackingMatch?.[1] || genericTrackingMatch?.[1];
         } else if (/\bfedex\b/i.test(combined)) {
           carrier = 'FedEx';
           trackingNumber = trackingNumber || genericTrackingMatch?.[1];
@@ -264,9 +287,19 @@ export class CategoryRegistryService {
           status = 'Delivered';
         } else if (/\b(ready for pickup|ready for drive up|order pickup is ready)\b/i.test(combined)) {
           status = 'Ready for Pickup';
-        } else if (/\bout for delivery\b/i.test(combined)) {
+        } else if (
+          /\bout for delivery\b/i.test(combined) ||
+          (isUspsInformedDelivery &&
+            /\b(daily digest|arriving today|mailpieces?|coming to your mailbox)\b/i.test(combined))
+        ) {
           status = 'Out for Delivery';
-        } else if (/\b(shipped|in transit|on the way|on its way|dispatched)\b/i.test(combined) || trackingNumber) {
+        } else if (
+          /\b(shipped|in transit|on the way|on its way|dispatched|expected delivery|arriving soon)\b/i.test(
+            combined
+          ) ||
+          trackingNumber ||
+          isUspsInformedDelivery
+        ) {
           status = 'Shipped';
         }
 
@@ -277,16 +310,48 @@ export class CategoryRegistryService {
           combined.match(/(\$\d[\d,]*\.\d{2})/);
         const itemMatch = combined.match(/(?:item|product|contents?)\s*:?\s*([^\n\r.]{4,70})/i);
 
-        const defaultMerchant = fromEmail.includes('target.com')
+        let uspsSummary: string | undefined;
+        if (isUspsInformedDelivery) {
+          const mailMatch = combined.match(/(\d+)\s+mailpieces?/i);
+          const pkgMatch = combined.match(/(\d+)\s+packages?/i);
+          const parts: string[] = [];
+          if (mailMatch) {
+            const count = Number(mailMatch[1]);
+            parts.push(`${count} mailpiece${count === 1 ? '' : 's'}`);
+          }
+          if (pkgMatch) {
+            const count = Number(pkgMatch[1]);
+            parts.push(`${count} package${count === 1 ? '' : 's'}`);
+          }
+          uspsSummary =
+            parts.length > 0
+              ? `Informed Delivery: ${parts.join(' & ')} arriving`
+              : `Informed Delivery — ${email.subject}`;
+        }
+
+        const defaultMerchant = isUspsInformedDelivery
+          ? 'USPS Informed Delivery'
+          : fromEmail.includes('target.com')
           ? 'Target'
           : this.cleanSenderBrand(email.fromName, email.fromEmail);
 
+        const defaultOrderNumber = isUspsInformedDelivery
+          ? trackingNumber
+            ? trackingNumber.slice(-10)
+            : 'USPS-DIGEST'
+          : `ORD-${email.id.slice(-6).toUpperCase()}`;
+
         const orderMeta: OrderMetadata = {
           merchant: jsonLdOrder?.merchant || defaultMerchant,
-          orderNumber: jsonLdOrder?.orderNumber || (orderNumMatch ? orderNumMatch[1] : `ORD-${email.id.slice(-6).toUpperCase()}`),
+          orderNumber:
+            jsonLdOrder?.orderNumber ||
+            (orderNumMatch ? orderNumMatch[1] : defaultOrderNumber),
           carrier,
           trackingNumber,
-          trackingUrl: jsonLdOrder?.trackingUrl || this.buildCarrierTrackingUrl(carrier, trackingNumber),
+          trackingUrl:
+            jsonLdOrder?.trackingUrl ||
+            this.buildCarrierTrackingUrl(carrier, trackingNumber) ||
+            (isUspsInformedDelivery ? 'https://informeddelivery.usps.com/' : undefined),
           status,
           estimatedDelivery:
             etaMatch
@@ -295,9 +360,14 @@ export class CategoryRegistryService {
               ? 'Delivered'
               : status === 'Ready for Pickup'
               ? 'Ready for Store Pickup / Drive Up'
+              : isUspsInformedDelivery
+              ? 'Arriving Today'
               : 'In Transit',
           totalAmount: jsonLdOrder?.totalAmount || (totalMatch ? totalMatch[1] : undefined),
-          itemsSummary: jsonLdOrder?.itemsSummary || (itemMatch ? itemMatch[1].trim() : email.subject),
+          itemsSummary:
+            jsonLdOrder?.itemsSummary ||
+            uspsSummary ||
+            (itemMatch ? itemMatch[1].trim() : email.subject),
         };
         return { orderMeta };
       },
