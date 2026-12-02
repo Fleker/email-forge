@@ -94,15 +94,6 @@
         <mat-icon>sync</mat-icon>
         {{ gmailService.isSyncing() ? 'Syncing...' : 'Sync' }}
       </button>
-
-      <button
-        mat-icon-button
-        (click)="gmailService.resetDemoData()"
-        matTooltip="Reset Demo Multi-Account Dataset"
-        aria-label="Reset demo data"
-      >
-        <mat-icon>restart_alt</mat-icon>
-      </button>
     </div>
   </mat-toolbar>
 

@@ -18,12 +18,13 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     localStorage.clear();
   });
 
-  it('should create the Mail Forge app and render multi-account pills', () => {
+  it('should create the Mail Forge app and render multi-account pills without a reset header button', () => {
     const fixture = TestBed.createComponent(AppComponent);
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelector('.brand-title')?.textContent).toContain('Mail Forge');
     expect(fixture.componentInstance.accounts().length).toBe(3);
+    expect(compiled.querySelector('[aria-label="Reset demo data"]')).toBeNull();
   });
 
   it('should categorize all 6 built-in categories and extract structured metadata', () => {

@@ -33,7 +33,7 @@ npm test
 npm run build
 ```
 
-Out of the box, Mail Forge boots with a **3-account Demo Seed** (`nick.personal@gmail.com`, `fleker.dev@gmail.com`, `nick.shopping@gmail.com`) so you can test every category view immediately. Click the **Reset Demo Data** (`restart_alt`) icon in the top-right toolbar at any time to restore the sample dataset.
+Out of the box, Mail Forge boots with a **3-account Demo Seed** (`nick.personal@gmail.com`, `fleker.dev@gmail.com`, `nick.shopping@gmail.com`) so you can test every category view immediately.
 
 ---
 
