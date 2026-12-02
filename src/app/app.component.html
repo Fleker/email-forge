@@ -202,7 +202,10 @@
     </aside>
 
     <!-- Main Polymorphic Category View -->
-    <main class="category-viewport">
+    <main
+      class="category-viewport"
+      [class.split-scroll-viewport]="activeViewTemplate() === 'newsletters_reader'"
+    >
       @switch (activeViewTemplate()) {
         <!-- ======================================================= -->
         <!-- 1. ORDERS & PACKAGE TRACKER UI                          -->
@@ -459,7 +462,7 @@
         <!-- 3. NEWSLETTERS READER & QUICK FORWARD UI                -->
         <!-- ======================================================= -->
         @case ('newsletters_reader') {
-          <section class="view-container">
+          <section class="view-container newsletter-view-container">
             <header class="view-header">
               <div>
                 <h2 class="view-title">

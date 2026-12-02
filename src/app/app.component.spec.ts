@@ -124,6 +124,23 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     expect(app.activeViewTemplate()).toBe('two_factor_vault');
   });
 
+  it('should give the newsletter list and newsletter viewer independent scroll containers', () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    const app = fixture.componentInstance;
+    app.selectCategory('newsletters');
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    const viewport = compiled.querySelector('.category-viewport') as HTMLElement;
+    const list = compiled.querySelector('.newsletter-list') as HTMLElement;
+    const reader = compiled.querySelector('.newsletter-reader-pane') as HTMLElement;
+
+    expect(viewport.classList.contains('split-scroll-viewport')).toBeTrue();
+    expect(window.getComputedStyle(viewport).overflowY).toBe('hidden');
+    expect(window.getComputedStyle(list).overflowY).toBe('auto');
+    expect(window.getComputedStyle(reader).overflowY).toBe('auto');
+  });
+
   it('should archive delivered orders and batch-archive notification repo groups', async () => {
     const fixture = TestBed.createComponent(AppComponent);
     const app = fixture.componentInstance;
