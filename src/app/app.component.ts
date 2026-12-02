@@ -128,6 +128,9 @@ export class AppComponent implements OnInit {
         item.financeMeta?.institution || '',
         item.financeMeta?.counterparty || '',
         item.financeMeta?.transactionType || '',
+        item.taskMeta?.source || '',
+        item.taskMeta?.actionType || '',
+        item.taskMeta?.deadline || '',
         item.notificationMeta?.repoOrProject || '',
         item.twoFactorMeta?.code || '',
       ]
@@ -295,6 +298,22 @@ export class AppComponent implements OnInit {
       totalCount: items.length,
       incomingFormatted: fmt(incoming),
       outgoingFormatted: fmt(outgoing),
+    };
+  });
+
+  // Tasks summary KPIs
+  readonly tasksSummary = computed(() => {
+    const items = this.activeEmails().filter((e) => e.categoryId === 'tasks');
+    const urgentCount = items.filter(
+      (t) => t.taskMeta?.priority === 'Urgent' || Boolean(t.taskMeta?.deadline)
+    ).length;
+    const devActionCount = items.filter(
+      (t) => t.taskMeta?.actionType === 'Developer Action'
+    ).length;
+    return {
+      total: items.length,
+      urgentCount,
+      devActionCount,
     };
   });
 

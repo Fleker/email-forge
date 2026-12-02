@@ -14,6 +14,8 @@ import {
   OrderDeliveryStatus,
   OrderMetadata,
   RawEmailMessage,
+  TaskMetadata,
+  TaskPriority,
   TwoFactorMetadata,
 } from '../models/mail.model';
 
@@ -28,6 +30,7 @@ export class CategoryRegistryService {
     this.createOrdersPlugin(),
     this.createBillsPlugin(),
     this.createFinancePlugin(),
+    this.createTasksPlugin(),
     this.createEventsPlugin(),
     this.createNotificationsPlugin(),
     this.createNewslettersPlugin(),
@@ -656,6 +659,166 @@ export class CategoryRegistryService {
           actionUrl: urlMatch ? urlMatch[0] : undefined,
         };
         return { financeMeta };
+      },
+    };
+  }
+
+  private createTasksPlugin(): CategoryPlugin {
+    return {
+      id: 'tasks',
+      label: 'Tasks & Actions',
+      icon: 'task_alt',
+      badgeColor: '#ea580c',
+      description: 'Google Developer Actions, signature requests, and action-required tasks',
+      priority: 82,
+      viewTemplate: 'tasks_list',
+      match: (email: RawEmailMessage) => {
+        const fromEmail = email.fromEmail.toLowerCase();
+        const fromName = email.fromName.toLowerCase();
+        if (
+          email.headers['x-github-sender'] ||
+          email.headers['x-gitlab-project'] ||
+          fromEmail.includes('notifications@github.com') ||
+          fromEmail.includes('gitlab.com') ||
+          this.isGoogleVoiceEmail(email)
+        ) {
+          return false;
+        }
+
+        const combined = `${email.fromName} ${email.subject} ${email.snippet} ${email.bodyText}`;
+
+        const isGoogleDevSender =
+          fromEmail.includes('googleplay-developer-support@google.com') ||
+          fromEmail.includes('play-developer-support@google.com') ||
+          fromEmail.includes('noreply-play-console@google.com') ||
+          fromEmail.includes('cloudplatform-noreply@google.com') ||
+          fromEmail.includes('firebase-noreply@google.com') ||
+          fromEmail.includes('chromewebstore') ||
+          fromEmail.includes('google-developer') ||
+          (fromEmail.endsWith('@google.com') &&
+            /\b(developer|play console|cloud console|firebase|chrome web store|actions on google|oauth verification|api key|policy update|target api|data safety)\b/i.test(
+              combined
+            ));
+
+        const isGoogleDevAction =
+          isGoogleDevSender &&
+          /\b(action required|action needed|developer action|required action|policy|deadline|complete by|verify|declaration|update required|target api|review|suspension|enforcement|compliance|migration)\b/i.test(
+            combined
+          );
+        if (
+          isGoogleDevAction ||
+          /\b(google developer action|google play console.*action|actions on google.*action)\b/i.test(
+            combined
+          )
+        ) {
+          return true;
+        }
+
+        const isSignaturePlatform =
+          fromEmail.includes('docusign.') ||
+          fromEmail.includes('hellosign.com') ||
+          fromEmail.includes('dropboxsign.com') ||
+          fromEmail.includes('pandadoc.com') ||
+          fromEmail.includes('adobesign.com');
+        if (
+          isSignaturePlatform ||
+          /\b(please review and sign|signature requested|ready for your signature|docusign)\b/i.test(
+            `${email.subject} ${email.snippet}`
+          )
+        ) {
+          return true;
+        }
+
+        const isTaskTool =
+          fromEmail.includes('todoist.com') ||
+          fromEmail.includes('asana.com') ||
+          fromEmail.includes('trello.com') ||
+          fromEmail.includes('atlassian.net') ||
+          fromEmail.includes('notion.so') ||
+          fromEmail.includes('clickup.com') ||
+          fromEmail.includes('monday.com');
+        if (
+          isTaskTool &&
+          /\b(assigned|task|due|mention|action|review|ticket|issue)\b/i.test(combined)
+        ) {
+          return true;
+        }
+
+        const isActionSubject =
+          /\b(action required|action needed|required action|response required|your action is needed|approval required|task assigned|assigned to you)\b/i.test(
+            email.subject
+          );
+        const isFundraiserOrPromo =
+          /\b(chip in|donate|fundrais|actblue|winred|% off|promo code|flash sale)\b/i.test(
+            combined
+          );
+
+        return isActionSubject && !isFundraiserOrPromo;
+      },
+      enrich: (email: RawEmailMessage) => {
+        const fromEmail = email.fromEmail.toLowerCase();
+        const combined = `${email.subject}\n${email.bodyText}\n${email.snippet}`;
+
+        let actionType: TaskMetadata['actionType'] = 'Task';
+        if (
+          fromEmail.endsWith('@google.com') ||
+          /\b(google developer|play console|cloud console|chrome web store|firebase|oauth verification|target api)\b/i.test(
+            combined
+          )
+        ) {
+          actionType = 'Developer Action';
+        } else if (
+          /\b(docusign|hellosign|signature|sign document|review and sign)\b/i.test(
+            combined
+          )
+        ) {
+          actionType = 'Signature';
+        } else if (/\b(policy|compliance|declaration|verification|audit)\b/i.test(combined)) {
+          actionType = 'Compliance';
+        } else if (/\b(review|approval)\b/i.test(combined)) {
+          actionType = 'Review';
+        }
+
+        const deadlineMatch = combined.match(
+          /(?:deadline|complete by|action required by|due by|due on|before|by)\s*:?\s*([A-Za-z]+\s+\d{1,2}(?:,\s*\d{4})?|\d{1,2}\/\d{1,2}\/\d{2,4})/i
+        );
+
+        let priority: TaskPriority = 'Normal';
+        if (
+          /\b(urgent|immediate|final notice|suspension|suspended|expires? in|deadline)\b/i.test(
+            combined
+          )
+        ) {
+          priority = 'Urgent';
+        } else if (
+          actionType === 'Developer Action' ||
+          actionType === 'Signature' ||
+          /\b(action required|action needed|approval required)\b/i.test(combined)
+        ) {
+          priority = 'High';
+        }
+
+        let source = this.cleanSenderBrand(email.fromName, email.fromEmail);
+        if (/\bgoogle play\b|play-console|play-developer/i.test(`${email.fromName} ${fromEmail} ${email.subject}`)) {
+          source = 'Google Play Console';
+        } else if (/\bgoogle cloud\b|cloudplatform/i.test(`${email.fromName} ${fromEmail} ${email.subject}`)) {
+          source = 'Google Cloud';
+        } else if (/\bfirebase\b/i.test(`${email.fromName} ${fromEmail}`)) {
+          source = 'Firebase';
+        } else if (/\bgoogle\b/i.test(`${email.fromName} ${fromEmail}`) && actionType === 'Developer Action') {
+          source = 'Google Developer';
+        }
+
+        const urlMatch = combined.match(/https?:\/\/[^\s"'<>]+/i);
+
+        const taskMeta: TaskMetadata = {
+          source,
+          actionType,
+          deadline: deadlineMatch ? deadlineMatch[1].trim() : undefined,
+          priority,
+          actionUrl: urlMatch ? urlMatch[0] : undefined,
+        };
+        return { taskMeta };
       },
     };
   }

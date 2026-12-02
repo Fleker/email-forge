@@ -983,4 +983,50 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     expect(deposit.financeMeta?.transactionType).toBe('Deposit');
     expect(deposit.financeMeta?.direction).toBe('Incoming');
   });
+
+  it('should classify Google Developer Actions and action-required emails into the Tasks category', () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    const app = fixture.componentInstance;
+    const registry = TestBed.inject(CategoryRegistryService);
+
+    app.selectCategory('tasks');
+    expect(app.activeViewTemplate()).toBe('tasks_list');
+    expect(app.tasksSummary().total).toBe(2);
+    expect(app.tasksSummary().devActionCount).toBe(1);
+
+    const gDev = app.activeEmails().find((e) => e.raw.id === 'msg_task_google_dev')!;
+    expect(gDev.categoryId).toBe('tasks');
+    expect(gDev.taskMeta?.source).toBe('Google Play Console');
+    expect(gDev.taskMeta?.actionType).toBe('Developer Action');
+    expect(gDev.taskMeta?.deadline).toBe('Dec 15, 2026');
+    expect(gDev.taskMeta?.priority).toBe('Urgent');
+
+    const docusign = app.activeEmails().find((e) => e.raw.id === 'msg_task_docusign')!;
+    expect(docusign.categoryId).toBe('tasks');
+    expect(docusign.taskMeta?.actionType).toBe('Signature');
+    expect(docusign.taskMeta?.deadline).toBe('Nov 25, 2026');
+
+    const cloudAction = registry.categorize({
+      id: 'gcloud_action_1',
+      threadId: 'th_gca1',
+      accountId: 'acct_dev',
+      accountEmail: 'fleker.dev@gmail.com',
+      fromName: 'Google Cloud',
+      fromEmail: 'cloudplatform-noreply@google.com',
+      toEmail: 'fleker.dev@gmail.com',
+      subject: '[Action Required] Complete OAuth verification for Mail Forge',
+      snippet: 'Your Google Cloud project requires verification before Jan 10, 2027.',
+      bodyText: 'Action required: Complete OAuth verification before Jan 10, 2027.',
+      bodyHtml: '',
+      timestamp: '2026-11-16T10:00:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {},
+    });
+    expect(cloudAction.categoryId).toBe('tasks');
+    expect(cloudAction.taskMeta?.source).toBe('Google Cloud');
+    expect(cloudAction.taskMeta?.actionType).toBe('Developer Action');
+  });
 });

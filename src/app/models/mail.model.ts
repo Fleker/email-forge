@@ -4,6 +4,7 @@ export type BuiltInCategoryId =
   | 'orders'
   | 'bills'
   | 'finance'
+  | 'tasks'
   | 'events'
   | 'notifications'
   | 'newsletters';
@@ -16,6 +17,7 @@ export type CategoryViewTemplate =
   | 'orders_tracker'
   | 'bills_ledger'
   | 'finance_ledger'
+  | 'tasks_list'
   | 'events_agenda'
   | 'notifications_rollup'
   | 'newsletters_reader'
@@ -172,6 +174,16 @@ export interface FinanceMetadata {
   actionUrl?: string;
 }
 
+export type TaskPriority = 'Urgent' | 'High' | 'Normal';
+
+export interface TaskMetadata {
+  source: string;
+  actionType: 'Developer Action' | 'Signature' | 'Review' | 'Compliance' | 'Task';
+  deadline?: string;
+  priority: TaskPriority;
+  actionUrl?: string;
+}
+
 export interface CategorizedEmail {
   raw: RawEmailMessage;
   categoryId: CategoryId;
@@ -181,6 +193,7 @@ export interface CategorizedEmail {
   twoFactorMeta?: TwoFactorMetadata;
   billMeta?: BillMetadata;
   financeMeta?: FinanceMetadata;
+  taskMeta?: TaskMetadata;
   eventMeta?: EventMetadata;
   customMeta?: Record<string, string>;
 }

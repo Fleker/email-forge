@@ -1304,6 +1304,50 @@ export class GmailApiService {
         headers: {},
       },
 
+      // 3c. Tasks & Developer Actions
+      {
+        id: 'msg_task_google_dev',
+        threadId: 'th_task_gdev',
+        accountId: 'acct_dev',
+        accountEmail: 'fleker.dev@gmail.com',
+        fromName: 'Google Play Developer Support',
+        fromEmail: 'googleplay-developer-support@google.com',
+        toEmail: 'fleker.dev@gmail.com',
+        subject: 'Action Required: Update your app target API level before Dec 15, 2026',
+        snippet: 'Google Developer Action required in Google Play Console to keep your app compliant.',
+        bodyText:
+          'Google Developer Action Required\nYour Android app requires an updated Data Safety declaration and Target API level 35 update in Google Play Console.\nDeadline: Dec 15, 2026\nReview details: https://play.google.com/console/',
+        bodyHtml: '',
+        timestamp: '2026-11-16T15:15:00Z',
+        unread: true,
+        starred: true,
+        archived: false,
+        labels: ['INBOX', 'UNREAD', 'STARRED'],
+        headers: {
+          'list-unsubscribe': '<https://play.google.com/console/email-preferences>',
+        },
+      },
+      {
+        id: 'msg_task_docusign',
+        threadId: 'th_task_docusign',
+        accountId: 'acct_personal',
+        accountEmail: 'nick.personal@gmail.com',
+        fromName: 'DocuSign',
+        fromEmail: 'dse_na2@docusign.net',
+        toEmail: 'nick.personal@gmail.com',
+        subject: 'Please Review and Sign: Annual HOA Lease Renewal Addendum',
+        snippet: 'Your signature is requested by Nov 25, 2026.',
+        bodyText:
+          'Please review and sign the attached document via DocuSign.\nComplete by Nov 25, 2026.\nhttps://demo.docusign.net/signing/12345',
+        bodyHtml: '',
+        timestamp: '2026-11-16T11:10:00Z',
+        unread: true,
+        starred: false,
+        archived: false,
+        labels: ['INBOX', 'UNREAD'],
+        headers: {},
+      },
+
       // 4. Events & Invitations
       {
         id: 'msg_event_1',
