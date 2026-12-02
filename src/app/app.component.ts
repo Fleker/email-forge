@@ -125,6 +125,9 @@ export class AppComponent implements OnInit {
         item.orderMeta?.trackingNumber || '',
         item.orderMeta?.orderNumber || '',
         item.billMeta?.billerName || '',
+        item.financeMeta?.institution || '',
+        item.financeMeta?.counterparty || '',
+        item.financeMeta?.transactionType || '',
         item.notificationMeta?.repoOrProject || '',
         item.twoFactorMeta?.code || '',
       ]
@@ -266,6 +269,32 @@ export class AppComponent implements OnInit {
       })}`,
       manualActionCount,
       autopayCount,
+    };
+  });
+
+  // Finance summary KPIs
+  readonly financeSummary = computed(() => {
+    const items = this.activeEmails().filter((e) => e.categoryId === 'finance');
+    let incoming = 0;
+    let outgoing = 0;
+    for (const item of items) {
+      const meta = item.financeMeta;
+      if (!meta) continue;
+      if (meta.direction === 'Incoming') {
+        incoming += meta.amountNumeric;
+      } else if (meta.direction === 'Outgoing') {
+        outgoing += meta.amountNumeric;
+      }
+    }
+    const fmt = (n: number) =>
+      `$${n.toLocaleString('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`;
+    return {
+      totalCount: items.length,
+      incomingFormatted: fmt(incoming),
+      outgoingFormatted: fmt(outgoing),
     };
   });
 

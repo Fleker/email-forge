@@ -3,6 +3,7 @@ export type BuiltInCategoryId =
   | 'two_factor'
   | 'orders'
   | 'bills'
+  | 'finance'
   | 'events'
   | 'notifications'
   | 'newsletters';
@@ -14,6 +15,7 @@ export type CategoryViewTemplate =
   | 'two_factor_vault'
   | 'orders_tracker'
   | 'bills_ledger'
+  | 'finance_ledger'
   | 'events_agenda'
   | 'notifications_rollup'
   | 'newsletters_reader'
@@ -152,6 +154,24 @@ export interface EventMetadata {
   rsvpStatus: EventRsvpStatus;
 }
 
+export type FinanceDirection = 'Incoming' | 'Outgoing' | 'Alert';
+
+export interface FinanceMetadata {
+  institution: string;
+  transactionType:
+    | 'Zelle'
+    | 'Deposit'
+    | 'Transfer'
+    | 'Investment'
+    | 'Account Alert';
+  counterparty?: string;
+  amount?: string;
+  amountNumeric: number;
+  direction: FinanceDirection;
+  accountLast4?: string;
+  actionUrl?: string;
+}
+
 export interface CategorizedEmail {
   raw: RawEmailMessage;
   categoryId: CategoryId;
@@ -160,6 +180,7 @@ export interface CategorizedEmail {
   newsletterMeta?: NewsletterMetadata;
   twoFactorMeta?: TwoFactorMetadata;
   billMeta?: BillMetadata;
+  financeMeta?: FinanceMetadata;
   eventMeta?: EventMetadata;
   customMeta?: Record<string, string>;
 }

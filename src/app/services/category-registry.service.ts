@@ -7,6 +7,8 @@ import {
   CategoryPlugin,
   CustomCategoryRule,
   EventMetadata,
+  FinanceDirection,
+  FinanceMetadata,
   NewsletterMetadata,
   NotificationMetadata,
   OrderDeliveryStatus,
@@ -25,6 +27,7 @@ export class CategoryRegistryService {
     this.createTwoFactorPlugin(),
     this.createOrdersPlugin(),
     this.createBillsPlugin(),
+    this.createFinancePlugin(),
     this.createEventsPlugin(),
     this.createNotificationsPlugin(),
     this.createNewslettersPlugin(),
@@ -536,6 +539,123 @@ export class CategoryRegistryService {
           payUrl: urlMatch ? urlMatch[0] : undefined,
         };
         return { billMeta };
+      },
+    };
+  }
+
+  private createFinancePlugin(): CategoryPlugin {
+    return {
+      id: 'finance',
+      label: 'Finance',
+      icon: 'account_balance',
+      badgeColor: '#0d9488',
+      description: 'Zelle payments, direct deposits, bank transfers, and investment alerts',
+      priority: 84,
+      viewTemplate: 'finance_ledger',
+      match: (email: RawEmailMessage) => {
+        const fromEmail = email.fromEmail.toLowerCase();
+        const combined = `${email.fromName} ${email.subject} ${email.snippet} ${email.bodyText}`;
+
+        if (fromEmail.includes('zellepay.com') || /\bzelle\b/i.test(combined)) {
+          return true;
+        }
+
+        if (
+          /\b(direct deposit|wire transfer|ach credit|ach deposit|funds deposited|deposit posted|trade confirmation|dividend paid|tax document|form 1099)\b/i.test(
+            combined
+          )
+        ) {
+          return true;
+        }
+
+        const isFinancePlatform =
+          fromEmail.includes('venmo.com') ||
+          fromEmail.includes('cash.app') ||
+          fromEmail.includes('vanguard.com') ||
+          fromEmail.includes('fidelity.com') ||
+          fromEmail.includes('schwab.com') ||
+          fromEmail.includes('robinhood.com') ||
+          fromEmail.includes('etrade.com') ||
+          fromEmail.includes('wealthfront.com') ||
+          fromEmail.includes('betterment.com') ||
+          fromEmail.includes('creditkarma.com');
+
+        return (
+          isFinancePlatform &&
+          /\b(paid you|you paid|sent you|received|deposited|transfer|dividend|trade|statement|balance|credit score)\b/i.test(
+            combined
+          )
+        );
+      },
+      enrich: (email: RawEmailMessage) => {
+        const combined = `${email.subject}\n${email.bodyText}\n${email.snippet}`;
+        const fromEmail = email.fromEmail.toLowerCase();
+
+        const isZelle =
+          fromEmail.includes('zellepay.com') || /\bzelle\b/i.test(combined);
+        let transactionType: FinanceMetadata['transactionType'] = 'Account Alert';
+        if (isZelle) {
+          transactionType = 'Zelle';
+        } else if (/\b(trade|dividend|brokerage|shares|portfolio|vanguard|fidelity|schwab|robinhood)\b/i.test(combined)) {
+          transactionType = 'Investment';
+        } else if (/\b(direct deposit|deposited|deposit posted|ach credit)\b/i.test(combined)) {
+          transactionType = 'Deposit';
+        } else if (/\b(transfer|venmo|cash app|wire)\b/i.test(combined)) {
+          transactionType = 'Transfer';
+        }
+
+        let direction: FinanceDirection = 'Alert';
+        if (
+          /\b(sent you|paid you|you received|received \$|direct deposit|funds deposited|deposited|credited|dividend paid)\b/i.test(
+            combined
+          )
+        ) {
+          direction = 'Incoming';
+        } else if (
+          /\b(you sent|you paid|payment sent|sent \$|withdrawal|debited)\b/i.test(
+            combined
+          )
+        ) {
+          direction = 'Outgoing';
+        }
+
+        const amountMatch = combined.match(/\$(\d[\d,]*\.\d{2})/);
+        const rawAmount = amountMatch ? amountMatch[1] : undefined;
+        const amountNumeric = rawAmount
+          ? parseFloat(rawAmount.replace(/,/g, '')) || 0
+          : 0;
+
+        const last4Match = combined.match(
+          /(?:ending in|account|card)\s*(?:\.{2,}|x+|\*|-)?\s*(\d{4})\b/i
+        );
+        const urlMatch = combined.match(/https?:\/\/[^\s"'<>]+/i);
+
+        const incomingCounterparty = combined.match(
+          /(?:^|\n|\s)([A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,2})\s+(?:sent you|paid you)\b/
+        );
+        const outgoingCounterparty = combined.match(
+          /(?:sent(?:\s+\$[\d,]+\.\d{2})?\s+to|paid(?:\s+\$[\d,]+\.\d{2})?\s+to|payment to)\s+([A-Z][A-Za-z0-9 &.'-]{1,36}?)(?:\s+(?:with|via|using|on|for|\$)|[.,\n\r]|$)/i
+        );
+        const fromCounterparty = combined.match(
+          /received\s+\$[\d,]+\.\d{2}\s+from\s+([A-Z][A-Za-z0-9 &.'-]{1,36}?)(?:\s+(?:with|via|using|on)|[.,\n\r]|$)/i
+        );
+
+        const counterparty =
+          incomingCounterparty?.[1]?.trim() ||
+          fromCounterparty?.[1]?.trim() ||
+          outgoingCounterparty?.[1]?.trim();
+
+        const financeMeta: FinanceMetadata = {
+          institution: this.cleanSenderBrand(email.fromName, email.fromEmail),
+          transactionType,
+          counterparty,
+          amount: rawAmount ? `$${rawAmount}` : undefined,
+          amountNumeric,
+          direction,
+          accountLast4: last4Match ? last4Match[1] : undefined,
+          actionUrl: urlMatch ? urlMatch[0] : undefined,
+        };
+        return { financeMeta };
       },
     };
   }

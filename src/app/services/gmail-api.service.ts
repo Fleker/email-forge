@@ -1262,6 +1262,48 @@ export class GmailApiService {
         headers: {},
       },
 
+      // 3b. Finance & Zelle
+      {
+        id: 'msg_finance_zelle_in',
+        threadId: 'th_fin_zelle_in',
+        accountId: 'acct_personal',
+        accountEmail: 'nick.personal@gmail.com',
+        fromName: 'Chase Zelle Alerts',
+        fromEmail: 'no.reply.alerts@chase.com',
+        toEmail: 'nick.personal@gmail.com',
+        subject: 'Sam Carter sent you $85.00 with Zelle',
+        snippet: 'Sam Carter sent you $85.00 with Zelle. Deposited into checking ending in 4102.',
+        bodyText:
+          'Sam Carter sent you $85.00 with Zelle®.\nMemo: Dinner split\nDeposited into checking account ending in 4102.\nhttps://secure.chase.com/',
+        bodyHtml: '',
+        timestamp: '2026-11-16T13:40:00Z',
+        unread: true,
+        starred: false,
+        archived: false,
+        labels: ['INBOX', 'UNREAD'],
+        headers: {},
+      },
+      {
+        id: 'msg_finance_zelle_out',
+        threadId: 'th_fin_zelle_out',
+        accountId: 'acct_commerce',
+        accountEmail: 'nick.shopping@gmail.com',
+        fromName: 'TruMark Financial Credit Union',
+        fromEmail: 'alerts@trumarkonline.org',
+        toEmail: 'nick.shopping@gmail.com',
+        subject: 'You sent $120.00 to Maria Gomez with Zelle',
+        snippet: 'Your Zelle payment of $120.00 to Maria Gomez has been sent.',
+        bodyText:
+          'You sent $120.00 to Maria Gomez with Zelle from account ending in 7742.\nhttps://www.trumarkonline.org/',
+        bodyHtml: '',
+        timestamp: '2026-11-16T09:30:00Z',
+        unread: true,
+        starred: false,
+        archived: false,
+        labels: ['INBOX', 'UNREAD'],
+        headers: {},
+      },
+
       // 4. Events & Invitations
       {
         id: 'msg_event_1',

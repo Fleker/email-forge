@@ -934,4 +934,53 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     });
     expect(paypalPromo.categoryId).not.toBe('bills');
   });
+
+  it('should classify Zelle payments in the Finance category and compute incoming/outgoing totals', () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    const app = fixture.componentInstance;
+    const registry = TestBed.inject(CategoryRegistryService);
+
+    app.selectCategory('finance');
+    expect(app.activeViewTemplate()).toBe('finance_ledger');
+    expect(app.financeSummary().totalCount).toBe(2);
+    expect(app.financeSummary().incomingFormatted).toBe('$85.00');
+    expect(app.financeSummary().outgoingFormatted).toBe('$120.00');
+
+    const zelleIn = app.activeEmails().find((e) => e.raw.id === 'msg_finance_zelle_in')!;
+    expect(zelleIn.financeMeta?.transactionType).toBe('Zelle');
+    expect(zelleIn.financeMeta?.direction).toBe('Incoming');
+    expect(zelleIn.financeMeta?.counterparty).toBe('Sam Carter');
+    expect(zelleIn.financeMeta?.amount).toBe('$85.00');
+
+    // Zelle sent through TruMark should go to Finance (not Bills)
+    const zelleOut = app.activeEmails().find((e) => e.raw.id === 'msg_finance_zelle_out')!;
+    expect(zelleOut.categoryId).toBe('finance');
+    expect(zelleOut.financeMeta?.transactionType).toBe('Zelle');
+    expect(zelleOut.financeMeta?.direction).toBe('Outgoing');
+    expect(zelleOut.financeMeta?.counterparty).toBe('Maria Gomez');
+
+    // Direct deposit also matches Finance
+    const deposit = registry.categorize({
+      id: 'fin_dd_1',
+      threadId: 'th_dd1',
+      accountId: 'acct_personal',
+      accountEmail: 'nick.personal@gmail.com',
+      fromName: 'Ally Bank',
+      fromEmail: 'alerts@ally.com',
+      toEmail: 'nick.personal@gmail.com',
+      subject: 'Direct deposit received: $2,450.00',
+      snippet: 'A direct deposit of $2,450.00 was posted to your account.',
+      bodyText: 'Direct deposit of $2,450.00 posted to account ending in 8811.',
+      bodyHtml: '',
+      timestamp: '2026-11-16T08:00:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {},
+    });
+    expect(deposit.categoryId).toBe('finance');
+    expect(deposit.financeMeta?.transactionType).toBe('Deposit');
+    expect(deposit.financeMeta?.direction).toBe('Incoming');
+  });
 });

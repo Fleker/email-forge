@@ -195,3 +195,22 @@ html, body {
   margin-bottom: 12px;
 }
 
+.finance-dir-badge {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+
+  &[data-direction='Incoming'] {
+    background: #dcfce7;
+    color: #15803d;
+  }
+
+  &[data-direction='Outgoing'] {
+    background: #fef3c7;
+    color: #b45309;
+  }
+}
+
