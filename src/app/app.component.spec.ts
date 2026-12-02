@@ -111,7 +111,7 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
 
     app.selectCategory('notifications');
     expect(app.activeViewTemplate()).toBe('notifications_rollup');
-    expect(app.notificationGroups().length).toBe(2);
+    expect(app.notificationGroups().length).toBe(3);
 
     app.selectCategory('newsletters');
     expect(app.activeViewTemplate()).toBe('newsletters_reader');
@@ -741,5 +741,65 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
       headers: {},
     });
     expect(normalSms.categoryId).not.toBe('two_factor');
+  });
+
+  it('should classify and parse Google Voice text messages as notifications', () => {
+    const registry = TestBed.inject(CategoryRegistryService);
+    const sms = registry.categorize({
+      id: 'gv_sms_1',
+      threadId: 'th_gvsms1',
+      accountId: 'acct_personal',
+      accountEmail: 'nick.personal@gmail.com',
+      fromName: 'Jordan (SMS)',
+      fromEmail: '15551234567.15559876543.sms1@txt.voice.google.com',
+      toEmail: 'nick.personal@gmail.com',
+      subject: 'New text message from Jordan (555) 987-6543',
+      snippet: 'Hey! Running 10 minutes late to the coffee shop.',
+      bodyText:
+        '<https://voice.google.com>\nHey! Running 10 minutes late to the coffee shop.\n\nTo respond to this text message, reply to this email or visit Google Voice.\nYOUR ACCOUNT\nGoogle LLC\n1600 Amphitheatre Pkwy\nMountain View CA 94043 USA',
+      bodyHtml: '',
+      timestamp: '2026-11-16T16:05:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {},
+    });
+
+    expect(sms.categoryId).toBe('notifications');
+    expect(sms.notificationMeta?.source).toBe('Google Voice');
+    expect(sms.notificationMeta?.kind).toBe('SMS');
+    expect(sms.notificationMeta?.statusBadge).toBe('Text Message');
+    expect(sms.notificationMeta?.senderContact).toBe('Jordan (555) 987-6543');
+    expect(sms.notificationMeta?.parsedMessage).toBe(
+      'Hey! Running 10 minutes late to the coffee shop.'
+    );
+    expect(sms.notificationMeta?.parsedMessage).not.toContain('Amphitheatre');
+
+    const voicemail = registry.categorize({
+      id: 'gv_vm_1',
+      threadId: 'th_gvvm1',
+      accountId: 'acct_personal',
+      accountEmail: 'nick.personal@gmail.com',
+      fromName: 'Google Voice',
+      fromEmail: 'voice-noreply@google.com',
+      toEmail: 'nick.personal@gmail.com',
+      subject: 'New voicemail from Dentist Office (555) 444-3333',
+      snippet: 'Hi Nick, calling to confirm your appointment on Thursday.',
+      bodyText:
+        'Hi Nick, calling to confirm your appointment on Thursday.\n\nTo respond to this text message, reply to this email or visit Google Voice.',
+      bodyHtml: '',
+      timestamp: '2026-11-16T15:00:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {},
+    });
+    expect(voicemail.categoryId).toBe('notifications');
+    expect(voicemail.notificationMeta?.statusBadge).toBe('Voicemail');
+    expect(voicemail.notificationMeta?.senderContact).toBe(
+      'Dentist Office (555) 444-3333'
+    );
   });
 });

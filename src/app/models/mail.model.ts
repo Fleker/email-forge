@@ -93,12 +93,14 @@ export interface OrderMetadata {
 }
 
 export interface NotificationMetadata {
-  source: 'GitHub' | 'GitLab' | 'CI/CD' | 'Cloud' | 'Security' | 'System';
+  source: 'GitHub' | 'GitLab' | 'CI/CD' | 'Cloud' | 'Security' | 'Google Voice' | 'System';
   repoOrProject: string;
-  kind: 'PR' | 'Issue' | 'CI' | 'Release' | 'Mention' | 'Alert';
+  kind: 'PR' | 'Issue' | 'CI' | 'Release' | 'Mention' | 'Alert' | 'SMS';
   referenceId?: string;
   statusBadge: string;
   actionUrl?: string;
+  senderContact?: string;
+  parsedMessage?: string;
 }
 
 export interface NewsletterMetadata {

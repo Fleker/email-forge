@@ -1325,6 +1325,26 @@ export class GmailApiService {
         labels: ['INBOX'],
         headers: { 'x-github-sender': 'dev-dan' },
       },
+      {
+        id: 'msg_notif_gvoice',
+        threadId: 'th_notif_gvoice',
+        accountId: 'acct_personal',
+        accountEmail: 'nick.personal@gmail.com',
+        fromName: 'Jordan (SMS)',
+        fromEmail: '15551234567.15559876543.sms1@txt.voice.google.com',
+        toEmail: 'nick.personal@gmail.com',
+        subject: 'New text message from Jordan (555) 987-6543',
+        snippet: 'Hey! Running 10 minutes late to the coffee shop, grab us a table?',
+        bodyText:
+          '<https://voice.google.com>\nHey! Running 10 minutes late to the coffee shop, grab us a table?\n\nTo respond to this text message, reply to this email or visit Google Voice.\nYOUR ACCOUNT\nGoogle LLC\n1600 Amphitheatre Pkwy\nMountain View CA 94043 USA',
+        bodyHtml: '',
+        timestamp: '2026-11-16T16:05:00Z',
+        unread: true,
+        starred: false,
+        archived: false,
+        labels: ['INBOX', 'UNREAD'],
+        headers: {},
+      },
 
       // 6. Newsletters
       {

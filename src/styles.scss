@@ -166,3 +166,27 @@ html, body {
   letter-spacing: 0.08em;
 }
 
+.notif-badge[data-kind='SMS'] {
+  background: #dcfce7 !important;
+  color: #166534 !important;
+}
+
+.notif-contact-chip {
+  font-size: 12px;
+  font-weight: 700;
+  color: #0f172a;
+  background: #e2e8f0;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.parsed-notif-callout {
+  background: #f0fdf4;
+  border-left: 3px solid #16a34a;
+  padding: 10px 14px;
+  border-radius: 6px;
+  font-size: 14px;
+  color: #1e293b;
+  margin-bottom: 12px;
+}
+

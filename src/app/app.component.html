@@ -429,10 +429,10 @@
               <div>
                 <h2 class="view-title">
                   <mat-icon style="color: #d97706">notifications_active</mat-icon>
-                  Developer & Service Notifications
+                  Notifications & Alerts
                 </h2>
                 <p class="view-subtitle">
-                  Grouped by repository & project for one-click batch triage.
+                  Grouped by repository, Google Voice, and service source for one-click batch triage.
                 </p>
               </div>
               <div class="header-actions">
@@ -504,7 +504,12 @@
                             @if (item.notificationMeta?.referenceId; as refId) {
                               <span class="notif-ref mono">{{ refId }}</span>
                             }
-                            <span class="notif-subject">{{ item.raw.subject }}</span>
+                            @if (item.notificationMeta?.senderContact; as contact) {
+                              <span class="notif-contact-chip">{{ contact }}</span>
+                            }
+                            <span class="notif-subject">{{
+                              item.notificationMeta?.parsedMessage || item.raw.subject
+                            }}</span>
                             @if (getAccountForEmail(item); as acct) {
                               <span class="acct-tag" [style.border-color]="acct.color">
                                 <span class="acct-dot" [style.background-color]="acct.color"></span>
@@ -537,6 +542,12 @@
 
                         @if (isEmailExpanded(item.raw.id)) {
                           <div class="email-expanded-body">
+                            @if (item.notificationMeta?.parsedMessage; as parsedMsg) {
+                              <div class="parsed-notif-callout">
+                                <strong>{{ item.notificationMeta?.senderContact || item.notificationMeta?.source }}:</strong>
+                                {{ parsedMsg }}
+                              </div>
+                            }
                             <div class="expanded-meta-bar">
                               <span>
                                 <strong>From:</strong> {{ item.raw.fromName }} &lt;{{ item.raw.fromEmail }}&gt;

@@ -540,10 +540,13 @@ export class CategoryRegistryService {
       label: 'Notifications',
       icon: 'notifications_active',
       badgeColor: '#d97706',
-      description: 'GitHub PRs, Issues, CI/CD runs, and automated developer alerts',
+      description: 'GitHub PRs, Issues, CI/CD runs, Google Voice texts, and service alerts',
       priority: 70,
       viewTemplate: 'notifications_rollup',
       match: (email: RawEmailMessage) => {
+        if (this.isGoogleVoiceEmail(email)) {
+          return true;
+        }
         const from = email.fromEmail.toLowerCase();
         const hasGhHeader = Boolean(email.headers['x-github-sender'] || email.headers['x-gitlab-project']);
         const isDevSender =
@@ -554,11 +557,30 @@ export class CategoryRegistryService {
           from.includes('vercel.com') ||
           from.includes('circleci.com') ||
           from.includes('linear.app') ||
-          from.includes(' Dependabot');
+          from.includes('dependabot');
         const hasRepoBracket = /^\[(?:Re:\s*)?[\w.-]+\/[\w.-]+\]/i.test(email.subject);
         return hasGhHeader || isDevSender || hasRepoBracket;
       },
       enrich: (email: RawEmailMessage) => {
+        if (this.isGoogleVoiceEmail(email)) {
+          const parsed = this.parseGoogleVoiceEmail(email);
+          const notificationMeta: NotificationMetadata = {
+            source: 'Google Voice',
+            repoOrProject: 'Google Voice',
+            kind: 'SMS',
+            statusBadge:
+              parsed.messageType === 'Voicemail'
+                ? 'Voicemail'
+                : parsed.messageType === 'Missed Call'
+                ? 'Missed Call'
+                : 'Text Message',
+            senderContact: parsed.contact,
+            parsedMessage: parsed.message,
+            actionUrl: 'https://voice.google.com/',
+          };
+          return { notificationMeta };
+        }
+
         const combined = `${email.subject}\n${email.bodyText}\n${email.snippet}`;
         const repoMatch = email.subject.match(/\[([\w.-]+\/[\w.-]+)\]/);
         const refMatch = email.subject.match(/\(#(\d+)\)|#(\d+)/);
