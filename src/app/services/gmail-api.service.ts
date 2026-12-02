@@ -1029,6 +1029,26 @@ export class GmailApiService {
         labels: ['INBOX', 'UNREAD'],
         headers: {},
       },
+      {
+        id: 'msg_2fa_gvoice',
+        threadId: 'th_2fa_gvoice',
+        accountId: 'acct_personal',
+        accountEmail: 'nick.personal@gmail.com',
+        fromName: '22000',
+        fromEmail: '15551234567.22000.abc99@txt.voice.google.com',
+        toEmail: 'nick.personal@gmail.com',
+        subject: 'New text message from 22000',
+        snippet: 'G-593821 is your Google verification code.',
+        bodyText:
+          '<https://voice.google.com>\nG-593821 is your Google verification code.\n\nTo respond to this text message, reply to this email or visit Google Voice.\nYOUR ACCOUNT\nGoogle LLC\n1600 Amphitheatre Pkwy\nMountain View CA 94043 USA',
+        bodyHtml: '',
+        timestamp: '2026-11-16T16:58:00Z',
+        unread: true,
+        starred: false,
+        archived: false,
+        labels: ['INBOX', 'UNREAD'],
+        headers: {},
+      },
 
       // 2. Orders & Packages
       {

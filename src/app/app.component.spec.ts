@@ -667,4 +667,79 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
       'https://informeddelivery.usps.com/'
     );
   });
+
+  it('should detect 2FA codes inside Google Voice SMS emails while ignoring non-OTP texts', () => {
+    const registry = TestBed.inject(CategoryRegistryService);
+
+    const gCode = registry.categorize({
+      id: 'gv_2fa_1',
+      threadId: 'th_gv1',
+      accountId: 'acct_personal',
+      accountEmail: 'nick.personal@gmail.com',
+      fromName: '22000',
+      fromEmail: '15551234567.22000.xyz@txt.voice.google.com',
+      toEmail: 'nick.personal@gmail.com',
+      subject: 'New text message from 22000',
+      snippet: 'G-593821 is your Google verification code.',
+      bodyText:
+        '<https://voice.google.com>\nG-593821 is your Google verification code.\n\nTo respond to this text message, reply to this email or visit Google Voice.\nGoogle LLC 1600 Amphitheatre Pkwy Mountain View CA 94043 USA',
+      bodyHtml: '',
+      timestamp: '2026-11-16T16:58:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {},
+    });
+    expect(gCode.categoryId).toBe('two_factor');
+    expect(gCode.twoFactorMeta?.code).toBe('G-593821');
+    expect(gCode.twoFactorMeta?.serviceName).toBe('Google (Google Voice)');
+
+    const bankSms = registry.categorize({
+      id: 'gv_2fa_2',
+      threadId: 'th_gv2',
+      accountId: 'acct_personal',
+      accountEmail: 'nick.personal@gmail.com',
+      fromName: '72166',
+      fromEmail: 'voice-noreply@google.com',
+      toEmail: 'nick.personal@gmail.com',
+      subject: 'New text message from 72166',
+      snippet: 'Venmo: Your one-time code is 482910. Do not share.',
+      bodyText:
+        'Venmo: Your one-time code is 482910. Do not share.\n\nTo respond to this text message, reply to this email or visit Google Voice.\nMountain View CA 94043',
+      bodyHtml: '',
+      timestamp: '2026-11-16T16:59:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {},
+    });
+    expect(bankSms.categoryId).toBe('two_factor');
+    expect(bankSms.twoFactorMeta?.code).toBe('482910');
+    expect(bankSms.twoFactorMeta?.serviceName).toBe('Venmo (Google Voice)');
+
+    // Normal Google Voice text with phone number & ZIP footer must NOT match 2FA
+    const normalSms = registry.categorize({
+      id: 'gv_normal',
+      threadId: 'th_gvn',
+      accountId: 'acct_personal',
+      accountEmail: 'nick.personal@gmail.com',
+      fromName: '(555) 234-5678',
+      fromEmail: '15551234567.15552345678.abc@txt.voice.google.com',
+      toEmail: 'nick.personal@gmail.com',
+      subject: 'New text message from (555) 234-5678',
+      snippet: 'Hey are we still on for dinner at 7pm? Call me at 555-234-5678.',
+      bodyText:
+        'Hey are we still on for dinner at 7pm? Call me at 555-234-5678.\n\nTo respond to this text message, reply to this email or visit Google Voice.\nMountain View CA 94043',
+      bodyHtml: '',
+      timestamp: '2026-11-16T16:30:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {},
+    });
+    expect(normalSms.categoryId).not.toBe('two_factor');
+  });
 });

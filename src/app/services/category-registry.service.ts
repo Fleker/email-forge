@@ -163,25 +163,51 @@ export class CategoryRegistryService {
       priority: 100,
       viewTemplate: 'two_factor_vault',
       match: (email: RawEmailMessage) => {
+        if (this.isGoogleVoiceEmail(email)) {
+          const parsedSms = this.parseGoogleVoiceEmail(email);
+          const smsText = parsedSms.message;
+          if (!smsText) return false;
+          const hasSmsOtpKeyword =
+            /\b(verification code|security code|login code|log-in code|sign-in code|sign in code|one-time passcode|one-time code|one time code|passcode|otp|two-factor|2fa|authentication code|auth code|confirmation code|access code|temporary code|verification pin|verify your|confirm your sign-in|do not share|don't share)\b/i.test(
+              smsText
+            ) || /\b(?:code|pin|otp)\s*(?:is|:)\s*(?:G-)?\d{4,8}\b/i.test(smsText)
+            || /\bG-\d{6}\b/.test(smsText);
+          const hasSmsCode = Boolean(this.extractTwoFactorCode(smsText, true));
+          return hasSmsOtpKeyword && hasSmsCode;
+        }
+
         const combined = `${email.subject} ${email.snippet} ${email.bodyText}`;
         const hasKeyword =
-          /\b(verification code|security code|login code|one-time passcode|two-factor|2fa|sign-in code|authentication code|verify your identity|confirm your sign-in)\b/i.test(
+          /\b(verification code|security code|login code|one-time passcode|one-time code|two-factor|2fa|sign-in code|authentication code|verify your identity|confirm your sign-in)\b/i.test(
             combined
           );
-        const hasCode = /\b(\d{6,8}|[A-Z0-9]{3}-[A-Z0-9]{3})\b/.test(combined);
+        const hasCode = Boolean(this.extractTwoFactorCode(combined, false));
         return hasKeyword && hasCode;
       },
       enrich: (email: RawEmailMessage) => {
-        const combined = `${email.subject}\n${email.bodyText || email.snippet}`;
-        const codeMatch =
-          combined.match(/(?:code|passcode|token|pin)\s*(?:is|:)?\s*\b(\d{6,8}|[A-Z0-9]{3}-[A-Z0-9]{3})\b/i) ||
-          combined.match(/\b(\d{6,8}|[A-Z0-9]{3}-[A-Z0-9]{3})\b/);
+        const isGVoice = this.isGoogleVoiceEmail(email);
+        const parsedSms = isGVoice ? this.parseGoogleVoiceEmail(email) : null;
+        const combined = isGVoice
+          ? parsedSms!.message
+          : `${email.subject}\n${email.bodyText || email.snippet}`;
+        const code = this.extractTwoFactorCode(combined, isGVoice) || '------';
         const expMatch = combined.match(/expires?\s+in\s+(\d+)\s*minutes?/i);
         const urlMatch = combined.match(/https?:\/\/[^\s"'<>]+/i);
 
+        let serviceName = this.cleanSenderBrand(email.fromName, email.fromEmail);
+        if (isGVoice) {
+          const detectedService = this.detectSmsTwoFactorService(
+            parsedSms!.message,
+            parsedSms!.contact
+          );
+          serviceName = detectedService
+            ? `${detectedService} (Google Voice)`
+            : `Google Voice (${parsedSms!.contact})`;
+        }
+
         const twoFactorMeta: TwoFactorMetadata = {
-          serviceName: this.cleanSenderBrand(email.fromName, email.fromEmail),
-          code: codeMatch ? codeMatch[1] : '------',
+          serviceName,
+          code,
           magicLinkUrl: urlMatch ? urlMatch[0] : undefined,
           expiresInMinutes: expMatch ? parseInt(expMatch[1], 10) : 10,
         };
@@ -669,6 +695,117 @@ export class CategoryRegistryService {
       default:
         return `https://www.google.com/search?q=${encodeURIComponent(trackingNumber)}`;
     }
+  }
+
+  private isGoogleVoiceEmail(email: RawEmailMessage): boolean {
+    const fromEmail = email.fromEmail.toLowerCase();
+    const fromName = email.fromName.toLowerCase();
+    return (
+      fromEmail.includes('txt.voice.google.com') ||
+      fromEmail.includes('voice-noreply@google.com') ||
+      fromEmail.includes('voice.google.com') ||
+      (fromName.includes('google voice') &&
+        /\b(text message|voicemail|missed call|group message)\b/i.test(email.subject)) ||
+      /^new (?:text message|voicemail|group message) from\b/i.test(email.subject)
+    );
+  }
+
+  private parseGoogleVoiceEmail(email: RawEmailMessage): {
+    contact: string;
+    message: string;
+    messageType: 'SMS' | 'Voicemail' | 'Missed Call';
+  } {
+    let messageType: 'SMS' | 'Voicemail' | 'Missed Call' = 'SMS';
+    if (/voicemail/i.test(email.subject)) {
+      messageType = 'Voicemail';
+    } else if (/missed call/i.test(email.subject)) {
+      messageType = 'Missed Call';
+    }
+
+    const subjContact = email.subject.match(
+      /^new (?:text message|voicemail|group message) from\s+(.+)$/i
+    ) || email.subject.match(/^missed call from\s+(.+)$/i);
+    const contact = (
+      subjContact?.[1] ||
+      email.fromName.replace(/\s*\(SMS\)$/i, '') ||
+      email.fromEmail
+    ).trim();
+
+    const rawBody = (email.bodyText || email.snippet || '').replace(/\r\n/g, '\n');
+    const cleanedLines: string[] = [];
+    for (const rawLine of rawBody.split('\n')) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (
+        /^to respond to this text message/i.test(line) ||
+        /^to reply to this message/i.test(line) ||
+        /^your account\b/i.test(line) ||
+        /^help center\b/i.test(line) ||
+        /^google llc\b/i.test(line) ||
+        /^1600 amphitheatre\b/i.test(line) ||
+        /^mountain view\b/i.test(line) ||
+        /^you received this email because/i.test(line) ||
+        /^<https?:\/\/voice\.google\.com/i.test(line) ||
+        /^https?:\/\/voice\.google\.com\/?$/i.test(line)
+      ) {
+        break;
+      }
+      if (/^<https?:\/\/[^>]+>$/i.test(line)) continue;
+      cleanedLines.push(line);
+    }
+
+    const message = cleanedLines.join(' ').trim() || email.snippet.trim();
+    return { contact, message, messageType };
+  }
+
+  private extractTwoFactorCode(text: string, allowShortSmsPin: boolean): string | null {
+    // Strip phone numbers so 4-digit phone suffixes aren't misread as OTPs
+    const withoutPhones = text.replace(
+      /(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]\d{3}[-.\s]\d{4}\b/g,
+      ' '
+    );
+    const gCodeMatch = withoutPhones.match(/\b(G-\d{6})\b/);
+    if (gCodeMatch) return gCodeMatch[1];
+
+    const labeledMatch = withoutPhones.match(
+      /(?:code|passcode|otp|token|pin)\s*(?:is|:)?\s*\b(\d{6,8}|[A-Z0-9]{3}-[A-Z0-9]{3})\b/i
+    );
+    if (labeledMatch) return labeledMatch[1];
+
+    const numericMatch = withoutPhones.match(/\b(\d{6,8}|[A-Z0-9]{3}-[A-Z0-9]{3})\b/);
+    if (numericMatch) return numericMatch[1];
+
+    if (allowShortSmsPin) {
+      const shortMatch =
+        withoutPhones.match(/(?:code|passcode|otp|pin)\s*(?:is|:)?\s*\b(\d{4,5})\b/i) ||
+        withoutPhones.match(/\b(\d{4,5})\s+is\s+your\b/i);
+      if (shortMatch) return shortMatch[1];
+    }
+    return null;
+  }
+
+  private detectSmsTwoFactorService(smsText: string, contact: string): string | null {
+    const prefixMatch = smsText.match(/^([A-Za-z][A-Za-z0-9 &.'-]{1,24})\s*[:\-]\s/);
+    if (prefixMatch && !/^(your|use|enter|code|otp|msg|alert|hi|hello)$/i.test(prefixMatch[1].trim())) {
+      return prefixMatch[1].trim();
+    }
+    const isYourMatch = smsText.match(
+      /\bis your ([A-Za-z][A-Za-z0-9 &.'-]{1,24}?)\s+(?:verification|security|login|sign-in|one-time|authentication|auth|confirmation|access)?\s*(?:code|passcode|otp|pin)\b/i
+    );
+    if (isYourMatch) return isYourMatch[1].trim();
+
+    const yourBrandMatch = smsText.match(
+      /\byour ([A-Za-z][A-Za-z0-9 &.'-]{1,24}?)\s+(?:verification|security|login|sign-in|one-time|authentication|auth|confirmation|access)?\s*(?:code|passcode|otp|pin)\b/i
+    );
+    if (yourBrandMatch) return yourBrandMatch[1].trim();
+
+    if (/\bG-\d{6}\b/.test(smsText)) return 'Google';
+
+    // Use contact if it's a readable name rather than a numeric short code or phone number
+    if (/[a-zA-Z]{2,}/.test(contact) && !/google voice/i.test(contact)) {
+      return contact;
+    }
+    return null;
   }
 
   private cleanSenderBrand(fromName: string, fromEmail: string): string {
