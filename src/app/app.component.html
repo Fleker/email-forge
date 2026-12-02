@@ -1529,6 +1529,158 @@
         }
 
         <!-- ======================================================= -->
+        <!-- 6b. FUNDRAISERS & POLITICAL APPEALS DECK UI             -->
+        <!-- ======================================================= -->
+        @case ('fundraisers_deck') {
+          <section class="view-container">
+            <header class="view-header">
+              <div>
+                <h2 class="view-title">
+                  <mat-icon style="color: #be185d">volunteer_activism</mat-icon>
+                  Fundraisers & Campaigns
+                </h2>
+                <p class="view-subtitle">
+                  Political campaign appeals, PAC deadlines, and donation requests kept neatly out of your main inbox.
+                </p>
+              </div>
+              <div class="header-actions">
+                <button
+                  mat-stroked-button
+                  (click)="toggleExpandAllVisible()"
+                  [disabled]="activeEmails().length === 0"
+                >
+                  <mat-icon>{{ allVisibleExpanded() ? 'unfold_less' : 'unfold_more' }}</mat-icon>
+                  {{ allVisibleExpanded() ? 'Collapse All' : 'Expand All' }}
+                </button>
+                <button
+                  mat-stroked-button
+                  (click)="archiveAllInCurrentCategory()"
+                  [disabled]="activeEmails().length === 0"
+                >
+                  <mat-icon>done_all</mat-icon>
+                  Archive All Fundraisers ({{ activeEmails().length }})
+                </button>
+              </div>
+            </header>
+
+            <div class="cards-stack">
+              @for (item of activeEmails(); track item.raw.id) {
+                <mat-card
+                  class="bill-card collapsible-card"
+                  [class.unread-card]="item.raw.unread"
+                  [class.is-expanded]="isEmailExpanded(item.raw.id)"
+                >
+                  <div
+                    class="email-collapsed-row"
+                    role="button"
+                    tabindex="0"
+                    [attr.aria-expanded]="isEmailExpanded(item.raw.id)"
+                    (click)="toggleEmailExpanded(item)"
+                    (keydown.enter)="toggleEmailExpanded(item)"
+                  >
+                    <div class="collapsed-left">
+                      <mat-icon class="expand-chevron">{{
+                        isEmailExpanded(item.raw.id) ? 'expand_more' : 'chevron_right'
+                      }}</mat-icon>
+                      <span class="biller-name">{{ item.fundraiserMeta?.organization }}</span>
+                      <span class="fundraiser-type-chip">{{
+                        item.fundraiserMeta?.campaignType
+                      }}</span>
+                      <span class="collapsed-primary-text">{{ item.raw.subject }}</span>
+                    </div>
+
+                    <div class="collapsed-right">
+                      @if (item.fundraiserMeta?.deadlineNote; as dlNote) {
+                        <span class="deadline-chip">{{ dlNote }}</span>
+                      }
+                      @for (amt of item.fundraiserMeta?.suggestedAmounts || []; track amt) {
+                        <span class="amount-ask-chip mono">{{ amt }}</span>
+                      }
+                      @if (getAccountForEmail(item); as acct) {
+                        <span class="acct-tag" [style.border-color]="acct.color">
+                          <span class="acct-dot" [style.background-color]="acct.color"></span>
+                          {{ acct.label }}
+                        </span>
+                      }
+                      <button
+                        mat-icon-button
+                        (click)="archiveEmail(item, $event)"
+                        matTooltip="Archive"
+                      >
+                        <mat-icon>archive</mat-icon>
+                      </button>
+                    </div>
+                  </div>
+
+                  @if (isEmailExpanded(item.raw.id)) {
+                    <div class="email-expanded-body">
+                      <div class="expanded-meta-bar">
+                        <span>
+                          <strong>From:</strong> {{ item.raw.fromName }} &lt;{{ item.raw.fromEmail }}&gt;
+                        </span>
+                        <span>{{ item.raw.timestamp | date : 'medium' }}</span>
+                      </div>
+
+                      <div class="expanded-viewer-wrap">
+                        <app-email-html-viewer [email]="item.raw" />
+                      </div>
+
+                      <div class="stream-actions">
+                        @if (item.fundraiserMeta?.donateUrl; as donUrl) {
+                          <a
+                            mat-stroked-button
+                            [href]="donUrl"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            (click)="$event.stopPropagation()"
+                          >
+                            <mat-icon>volunteer_activism</mat-icon>
+                            Donate Page
+                          </a>
+                        }
+                        @if (item.fundraiserMeta?.unsubscribeUrl; as unsubUrl) {
+                          <a
+                            mat-stroked-button
+                            [href]="unsubUrl"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            (click)="$event.stopPropagation()"
+                          >
+                            <mat-icon>unsubscribe</mat-icon>
+                            Unsubscribe
+                          </a>
+                        }
+                        <button
+                          mat-stroked-button
+                          (click)="copyEmailJson(item, $event)"
+                          matTooltip="Copy message JSON for tests or GitHub issues"
+                        >
+                          <mat-icon>data_object</mat-icon>
+                          Copy JSON
+                        </button>
+                        <button
+                          mat-flat-button
+                          color="primary"
+                          (click)="archiveEmail(item, $event)"
+                        >
+                          <mat-icon>archive</mat-icon>
+                          Archive
+                        </button>
+                      </div>
+                    </div>
+                  }
+                </mat-card>
+              } @empty {
+                <div class="empty-state">
+                  <mat-icon>volunteer_activism</mat-icon>
+                  <p>No active fundraising appeals in your inbox!</p>
+                </div>
+              }
+            </div>
+          </section>
+        }
+
+        <!-- ======================================================= -->
         <!-- 7. UNIFIED STREAM & CUSTOM USER CATEGORIES UI           -->
         <!-- ======================================================= -->
         @default {

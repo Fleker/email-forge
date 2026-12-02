@@ -1496,6 +1496,30 @@ export class GmailApiService {
 
       // 6. Newsletters
       {
+        id: 'msg_fundraiser_pappas',
+        threadId: 'th_fund_pappas',
+        accountId: 'acct_personal',
+        accountEmail: 'nick.personal@gmail.com',
+        fromName: 'Team Pappas',
+        fromEmail: 'info@chrispappas.org',
+        toEmail: 'nick.personal@gmail.com',
+        subject: 'End-of-month deadline tonight — can you chip in $15?',
+        snippet: 'Our FEC deadline is tonight at midnight. Chip in $5, $15, or $25 to support Chris Pappas.',
+        bodyText:
+          'Hi Nick,\n\nOur end-of-month deadline is tonight at midnight and we need grassroots donors like you to help us hit our fundraising goal.\n\nCan you chip in $5, $15, or $25 right now?\nhttps://secure.actblue.com/donate/team-pappas-eom\n\nPaid for by Chris Pappas for Congress.',
+        bodyHtml: '',
+        timestamp: '2026-11-16T10:45:00Z',
+        unread: true,
+        starred: false,
+        archived: false,
+        labels: ['INBOX', 'UNREAD'],
+        headers: {
+          'list-unsubscribe': '<https://chrispappas.org/unsubscribe>',
+        },
+      },
+
+      // 6b. Newsletters
+      {
         id: 'msg_news_1',
         threadId: 'th_news_1',
         accountId: 'acct_personal',

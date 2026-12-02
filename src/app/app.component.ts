@@ -131,6 +131,8 @@ export class AppComponent implements OnInit {
         item.taskMeta?.source || '',
         item.taskMeta?.actionType || '',
         item.taskMeta?.deadline || '',
+        item.fundraiserMeta?.organization || '',
+        item.fundraiserMeta?.campaignType || '',
         item.notificationMeta?.repoOrProject || '',
         item.twoFactorMeta?.code || '',
       ]

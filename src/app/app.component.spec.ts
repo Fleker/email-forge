@@ -1029,4 +1029,44 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     expect(cloudAction.taskMeta?.source).toBe('Google Cloud');
     expect(cloudAction.taskMeta?.actionType).toBe('Developer Action');
   });
+
+  it('should classify political fundraiser emails like Team Pappas into the Fundraisers category', () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    const app = fixture.componentInstance;
+    const registry = TestBed.inject(CategoryRegistryService);
+
+    app.selectCategory('fundraisers');
+    expect(app.activeViewTemplate()).toBe('fundraisers_deck');
+    expect(app.activeEmails().length).toBe(1);
+
+    const pappas = app.activeEmails()[0];
+    expect(pappas.categoryId).toBe('fundraisers');
+    expect(pappas.fundraiserMeta?.organization).toBe('Team Pappas');
+    expect(pappas.fundraiserMeta?.campaignType).toBe('Political Campaign');
+    expect(pappas.fundraiserMeta?.suggestedAmounts).toEqual(['$15', '$5', '$25']);
+    expect(pappas.fundraiserMeta?.donateUrl).toContain('actblue.com');
+    expect(pappas.fundraiserMeta?.unsubscribeUrl).toContain('chrispappas.org');
+
+    const pacEmail = registry.categorize({
+      id: 'fund_pac_1',
+      threadId: 'th_fpac1',
+      accountId: 'acct_personal',
+      accountEmail: 'nick.personal@gmail.com',
+      fromName: 'Granite Victory Fund',
+      fromEmail: 'alerts@granitevictory.org',
+      toEmail: 'nick.personal@gmail.com',
+      subject: '3x match active before midnight!',
+      snippet: 'Rush a donation of $10 before our FEC deadline.',
+      bodyText: 'Rush a donation of $10 today! Paid for by Granite Victory Fund PAC.',
+      bodyHtml: '',
+      timestamp: '2026-11-16T09:00:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: { 'list-unsubscribe': '<https://granitevictory.org/unsub>' },
+    });
+    expect(pacEmail.categoryId).toBe('fundraisers');
+    expect(pacEmail.fundraiserMeta?.campaignType).toBe('PAC / Party');
+  });
 });

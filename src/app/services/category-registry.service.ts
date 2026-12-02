@@ -9,6 +9,7 @@ import {
   EventMetadata,
   FinanceDirection,
   FinanceMetadata,
+  FundraiserMetadata,
   NewsletterMetadata,
   NotificationMetadata,
   OrderDeliveryStatus,
@@ -33,6 +34,7 @@ export class CategoryRegistryService {
     this.createTasksPlugin(),
     this.createEventsPlugin(),
     this.createNotificationsPlugin(),
+    this.createFundraisersPlugin(),
     this.createNewslettersPlugin(),
   ];
 
@@ -1014,6 +1016,93 @@ export class CategoryRegistryService {
           actionUrl: urlMatch ? urlMatch[0] : undefined,
         };
         return { notificationMeta };
+      },
+    };
+  }
+
+  private createFundraisersPlugin(): CategoryPlugin {
+    return {
+      id: 'fundraisers',
+      label: 'Fundraisers',
+      icon: 'volunteer_activism',
+      badgeColor: '#be185d',
+      description: 'Political campaigns, PACs, ActBlue/WinRed appeals, and fundraising drives',
+      priority: 65,
+      viewTemplate: 'fundraisers_deck',
+      match: (email: RawEmailMessage) => {
+        const from = `${email.fromName} ${email.fromEmail}`.toLowerCase();
+        const combined = `${email.fromName} ${email.fromEmail} ${email.subject} ${email.snippet} ${email.bodyText} ${email.bodyHtml}`;
+
+        const isPlatform =
+          /\b(actblue|winred|ngpvan|actionnetwork|anedot|everyaction|bluestatedigital|dccc|dscc|dnc|nrcc|nrsc|rnc|emilyslist|moveon|indivisible)\b/i.test(
+            combined
+          );
+        if (isPlatform) {
+          return true;
+        }
+
+        const hasFecDisclaimer = /\bpaid for by\b/i.test(combined);
+        const hasPoliticalSender =
+          /\b(team\s+[a-z]{3,}|for congress|for senate|for governor|for president|victory fund|friends of\s+[a-z]{3,}|campaign hq|political action committee|\bpac\b)\b/i.test(
+            from
+          );
+        const hasFundraisingAsk =
+          /\b(chip in|pitch in|rush a donation|split a donation|match your donation|\d+x match|grassroots donor|fec deadline|end-of-quarter|end-of-month fundraising|fundraising goal|donate \$?\d+|contribute today|make a donation|support our campaign)\b/i.test(
+            combined
+          );
+
+        return (
+          hasFecDisclaimer ||
+          (hasPoliticalSender &&
+            /\b(donate|contribute|chip in|pitch in|fundrais|deadline|campaign|supporter|grassroots|election|goal|\$\d+)\b/i.test(
+              combined
+            )) ||
+          hasFundraisingAsk
+        );
+      },
+      enrich: (email: RawEmailMessage) => {
+        const combined = `${email.subject}\n${email.bodyText}\n${email.snippet}\n${email.bodyHtml}`;
+        const textOnly = `${email.subject}\n${email.bodyText || email.snippet}`;
+
+        let campaignType: FundraiserMetadata['campaignType'] = 'Political Campaign';
+        if (/\b(pac|victory fund|dccc|dscc|dnc|nrcc|nrsc|rnc|committee|party)\b/i.test(combined)) {
+          campaignType = 'PAC / Party';
+        } else if (
+          !/\b(paid for by|fec|congress|senate|governor|president|actblue|winred|election|campaign)\b/i.test(
+            combined
+          )
+        ) {
+          campaignType = 'Nonprofit / Charity';
+        }
+
+        const amountMatches = Array.from(
+          textOnly.matchAll(/\$([1-9]\d{0,2}(?:\.00)?)\b/g),
+          (m) => `$${m[1]}`
+        );
+        const suggestedAmounts = Array.from(new Set(amountMatches)).slice(0, 4);
+
+        const deadlineMatch = textOnly.match(
+          /\b((?:end-of-(?:month|quarter)|fec|midnight|fundraising)\s+deadline(?:\s+tonight)?|before midnight|tonight at midnight)\b/i
+        );
+
+        const donateUrlMatch =
+          combined.match(/https?:\/\/(?:secure\.)?(?:actblue\.com|winred\.com|anedot\.com)[^\s"'<>]+/i) ||
+          combined.match(/https?:\/\/[^\s"'<>]*(?:donate|contribute|chip-in)[^\s"'<>]*/i);
+
+        const unsubHeader = email.headers['list-unsubscribe'] || '';
+        const unsubMatch =
+          unsubHeader.match(/<(https?:\/\/[^>]+)>/i) ||
+          textOnly.match(/https?:\/\/[^\s"'<>]*unsubscribe[^\s"'<>]*/i);
+
+        const fundraiserMeta: FundraiserMetadata = {
+          organization: this.cleanSenderBrand(email.fromName, email.fromEmail),
+          campaignType,
+          suggestedAmounts,
+          deadlineNote: deadlineMatch ? deadlineMatch[1].trim() : undefined,
+          donateUrl: donateUrlMatch ? donateUrlMatch[0] : undefined,
+          unsubscribeUrl: unsubMatch ? unsubMatch[1] || unsubMatch[0] : undefined,
+        };
+        return { fundraiserMeta };
       },
     };
   }

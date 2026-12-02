@@ -7,6 +7,7 @@ export type BuiltInCategoryId =
   | 'tasks'
   | 'events'
   | 'notifications'
+  | 'fundraisers'
   | 'newsletters';
 
 export type CategoryId = BuiltInCategoryId | string;
@@ -20,6 +21,7 @@ export type CategoryViewTemplate =
   | 'tasks_list'
   | 'events_agenda'
   | 'notifications_rollup'
+  | 'fundraisers_deck'
   | 'newsletters_reader'
   | 'custom_cards';
 
@@ -184,12 +186,22 @@ export interface TaskMetadata {
   actionUrl?: string;
 }
 
+export interface FundraiserMetadata {
+  organization: string;
+  campaignType: 'Political Campaign' | 'PAC / Party' | 'Nonprofit / Charity';
+  suggestedAmounts: string[];
+  deadlineNote?: string;
+  donateUrl?: string;
+  unsubscribeUrl?: string;
+}
+
 export interface CategorizedEmail {
   raw: RawEmailMessage;
   categoryId: CategoryId;
   orderMeta?: OrderMetadata;
   notificationMeta?: NotificationMetadata;
   newsletterMeta?: NewsletterMetadata;
+  fundraiserMeta?: FundraiserMetadata;
   twoFactorMeta?: TwoFactorMetadata;
   billMeta?: BillMetadata;
   financeMeta?: FinanceMetadata;

@@ -243,3 +243,23 @@ html, body {
   white-space: nowrap;
 }
 
+.fundraiser-type-chip {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fce7f3;
+  color: #9d174d;
+  white-space: nowrap;
+}
+
+.amount-ask-chip {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #fdf2f8;
+  border: 1px solid #fbcfe8;
+  color: #be185d;
+}
+
