@@ -2,88 +2,50 @@
   <!-- Top Material Toolbar -->
   <mat-toolbar class="top-toolbar">
     <div class="brand-group">
-      <div class="brand-logo" title="Email Forge">
+      <div class="brand-logo" title="Mail Forge">
         <img
           src="assets/email-forge-icon.png"
-          alt="Email Forge Icon"
+          alt="Mail Forge Icon"
           class="brand-icon-img"
         />
       </div>
       <div>
         <h1 class="brand-title">Mail Forge</h1>
-        <span class="brand-subtitle">Stateless Multi-Account Gmail Triage</span>
+        <span class="brand-subtitle">Multi-Account Gmail Triage</span>
       </div>
     </div>
 
-    <!-- Account Switcher Pills -->
-    <div class="account-bar" role="region" aria-label="Account Filter">
-      <div class="account-pills" (wheel)="onAccountPillsWheel($event)">
+    <!-- Centered Search Bar -->
+    <div class="search-box">
+      <mat-icon class="search-icon">search</mat-icon>
+      <input
+        type="text"
+        placeholder="Search mail, tracking #, repo, biller, promo code..."
+        [ngModel]="searchQuery()"
+        (ngModelChange)="searchQuery.set($event)"
+        aria-label="Search emails"
+      />
+      @if (searchQuery()) {
         <button
           type="button"
-          class="account-pill"
-          [class.active]="selectedAccountId() === 'all'"
-          (click)="selectAccount('all')"
+          class="clear-search-btn"
+          (click)="searchQuery.set('')"
+          aria-label="Clear search"
         >
-          <mat-icon class="pill-icon">all_inbox</mat-icon>
-          <span>All Accounts</span>
-          <span class="pill-count">{{ accountCounts()['all'] || 0 }}</span>
+          <mat-icon>close</mat-icon>
         </button>
+      }
+    </div>
 
-        @for (acct of accounts(); track acct.id) {
-          <button
-            type="button"
-            class="account-pill"
-            [class.active]="selectedAccountId() === acct.id"
-            [matTooltip]="acct.email + (acct.isDemo ? ' (Demo)' : ' (Live OAuth)')"
-            (click)="selectAccount(acct.id)"
-          >
-            <span class="acct-dot" [style.background-color]="acct.color"></span>
-            <span>{{ acct.label }}</span>
-            <span class="pill-count">{{ accountCounts()[acct.id] || 0 }}</span>
-          </button>
-        }
-      </div>
-
+    <!-- Global Sync & Accounts Actions -->
+    <div class="toolbar-actions">
       <button
         mat-stroked-button
         class="add-account-btn"
         (click)="openOAuthModal()"
       >
         <mat-icon>person_add</mat-icon>
-        Accounts / OAuth
-      </button>
-    </div>
-
-    <!-- Search & Global Sync Actions -->
-    <div class="toolbar-actions">
-      <div class="search-box">
-        <mat-icon class="search-icon">search</mat-icon>
-        <input
-          type="text"
-          placeholder="Search mail, tracking #, repo, biller..."
-          [ngModel]="searchQuery()"
-          (ngModelChange)="searchQuery.set($event)"
-          aria-label="Search emails"
-        />
-        @if (searchQuery()) {
-          <button
-            type="button"
-            class="clear-search-btn"
-            (click)="searchQuery.set('')"
-            aria-label="Clear search"
-          >
-            <mat-icon>close</mat-icon>
-          </button>
-        }
-      </div>
-
-      <button
-        mat-stroked-button
-        class="compose-toolbar-btn"
-        (click)="openNewEmailModal()"
-      >
-        <mat-icon>edit</mat-icon>
-        Compose
+        Accounts
       </button>
 
       <button
@@ -115,21 +77,54 @@
     </div>
   </mat-toolbar>
 
-  <!-- Global Floating 2FA / OTP Quick-Copy Banner -->
+  <!-- Dedicated Full-Width Horizontally Scrollable Inboxes Strip -->
+  <div class="inboxes-subbar" role="region" aria-label="Account Filter">
+    <span class="inboxes-subbar-label">INBOXES</span>
+    <div class="account-pills" (wheel)="onAccountPillsWheel($event)">
+      <button
+        type="button"
+        class="account-pill"
+        [class.active]="selectedAccountId() === 'all'"
+        (click)="selectAccount('all')"
+      >
+        <mat-icon class="pill-icon">all_inbox</mat-icon>
+        <span>All Accounts</span>
+        <span class="pill-count">{{ accountCounts()['all'] || 0 }}</span>
+      </button>
+
+      @for (acct of accounts(); track acct.id) {
+        <button
+          type="button"
+          class="account-pill"
+          [class.active]="selectedAccountId() === acct.id"
+          [matTooltip]="acct.email + (acct.isDemo ? ' (Demo)' : ' (Live OAuth)')"
+          (click)="selectAccount(acct.id)"
+        >
+          <span class="acct-dot" [style.background-color]="acct.color"></span>
+          <span>{{ acct.label }}</span>
+          <span class="pill-count">{{ accountCounts()[acct.id] || 0 }}</span>
+        </button>
+      }
+    </div>
+  </div>
+
+  <!-- Global Floating 2FA / OTP Quick-Copy Strip -->
   @if (activeTwoFactorCodes().length > 0 && selectedCategoryId() !== 'two_factor') {
     <div class="otp-floating-banner" role="region" aria-label="Active 2FA Codes">
       <div class="otp-banner-label">
         <mat-icon>vpn_key</mat-icon>
-        <span>Active Verification Codes:</span>
+        <span>2FA Codes</span>
       </div>
-      <div class="otp-banner-items">
+      <div class="otp-banner-items" (wheel)="onAccountPillsWheel($event)">
         @for (otpEmail of activeTwoFactorCodes(); track otpEmail.raw.id) {
-          <div class="otp-chip">
-            <span class="otp-service">{{ otpEmail.twoFactorMeta?.serviceName }}:</span>
+          <div class="otp-chip" [matTooltip]="otpEmail.raw.accountEmail">
+            @if (getAccountForEmail(otpEmail); as acct) {
+              <span class="acct-dot" [style.background-color]="acct.color"></span>
+            }
+            <span class="otp-service">{{ otpEmail.twoFactorMeta?.serviceName }}</span>
             <code class="otp-code mono">{{ otpEmail.twoFactorMeta?.code }}</code>
-            <span class="otp-acct">({{ otpEmail.raw.accountEmail }})</span>
             <button
-              mat-flat-button
+              type="button"
               class="otp-copy-btn"
               (click)="copyCodeAndArchive(otpEmail, $event)"
             >
@@ -460,7 +455,9 @@
                 <mat-expansion-panel [expanded]="true" class="repo-panel">
                   <mat-expansion-panel-header>
                     <mat-panel-title class="repo-header-title">
-                      <mat-icon class="repo-icon">folder_special</mat-icon>
+                      <mat-icon class="repo-icon">{{
+                        getNotificationGroupIcon(group.repoOrProject)
+                      }}</mat-icon>
                       <span class="mono">{{ group.repoOrProject }}</span>
                       <span class="repo-count-chip">{{ group.items.length }}</span>
                     </mat-panel-title>
@@ -471,7 +468,7 @@
                         (click)="archiveRepoGroup(group, $event)"
                       >
                         <mat-icon>archive</mat-icon>
-                        Archive Repo ({{ group.items.length }})
+                        {{ getNotificationGroupArchiveLabel(group.repoOrProject) }} ({{ group.items.length }})
                       </button>
                     </mat-panel-description>
                   </mat-expansion-panel-header>
@@ -682,10 +679,18 @@
               @if (selectedNewsletter(); as activeNl) {
                 <mat-card class="newsletter-reader-pane">
                   <div class="reader-toolbar">
-                    <div>
-                      <span class="nl-pub-badge">{{
-                        activeNl.newsletterMeta?.publication
-                      }}</span>
+                    <div class="reader-meta-row">
+                      <div class="reader-pub-group">
+                        <span class="nl-pub-badge">{{
+                          activeNl.newsletterMeta?.publication
+                        }}</span>
+                        @if (getAccountForEmail(activeNl); as acct) {
+                          <span class="acct-tag" [style.border-color]="acct.color">
+                            <span class="acct-dot" [style.background-color]="acct.color"></span>
+                            {{ acct.label }}
+                          </span>
+                        }
+                      </div>
                       <span class="reader-date">{{
                         activeNl.raw.timestamp | date : 'medium'
                       }}</span>
@@ -697,7 +702,7 @@
                         (click)="archiveEmail(activeNl)"
                       >
                         <mat-icon>archive</mat-icon>
-                        Archive Issue
+                        Archive
                       </button>
                       <button
                         mat-stroked-button
@@ -711,7 +716,7 @@
                         (click)="openForwardModal(activeNl)"
                       >
                         <mat-icon>forward_to_inbox</mat-icon>
-                        Forward Issue
+                        Forward
                       </button>
                       <button
                         mat-stroked-button

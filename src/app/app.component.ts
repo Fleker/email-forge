@@ -422,6 +422,18 @@ export class AppComponent implements OnInit {
     return this.categoryRegistry.getPlugin(categoryId);
   }
 
+  getNotificationGroupIcon(repoOrProject: string): string {
+    if (repoOrProject === 'Google Voice') return 'sms';
+    if (repoOrProject === 'Trakt') return 'movie';
+    return 'folder_special';
+  }
+
+  getNotificationGroupArchiveLabel(repoOrProject: string): string {
+    if (repoOrProject === 'Google Voice') return 'Archive Texts';
+    if (repoOrProject === 'Trakt') return 'Archive Activity';
+    return 'Archive Repo';
+  }
+
   async copyCodeAndArchive(
     email: CategorizedEmail,
     event?: Event
