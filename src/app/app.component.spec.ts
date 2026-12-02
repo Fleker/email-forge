@@ -524,4 +524,32 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     expect(compiled.querySelectorAll('.email-expanded-body').length).toBe(1);
     expect(app.activeEmails()[0].raw.unread).toBeFalse();
   });
+
+  it('should export message JSON to clipboard for tests and GitHub issues', async () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+
+    const target = app.activeEmails().find((e) => e.raw.id === 'msg_order_2')!;
+    const json = app.buildExportableMessageJson(target);
+    const parsed = JSON.parse(json);
+
+    expect(parsed.categoryId).toBe('orders');
+    expect(parsed.raw.id).toBe('msg_order_2');
+    expect(parsed.raw.subject).toContain('B&H Order');
+    expect(parsed.orderMeta.trackingNumber).toBe('1Z999AA10123456784');
+
+    let copiedText = '';
+    spyOn(navigator.clipboard, 'writeText').and.callFake(async (text: string) => {
+      copiedText = text;
+    });
+
+    await app.copyEmailJson(target);
+    expect(copiedText).toBe(json);
+
+    // Expanding a card should show the Copy JSON action button
+    app.toggleEmailExpanded(target);
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Copy JSON');
+  });
 });

@@ -385,6 +385,14 @@
                               Track Package
                             </a>
                           }
+                          <button
+                            mat-stroked-button
+                            (click)="copyEmailJson(item, $event)"
+                            matTooltip="Copy message JSON for tests or GitHub issues"
+                          >
+                            <mat-icon>data_object</mat-icon>
+                            Copy JSON
+                          </button>
                           <button mat-stroked-button (click)="openForwardModal(item, $event)">
                             <mat-icon>forward</mat-icon>
                             Forward
@@ -539,6 +547,14 @@
                               <app-email-html-viewer [email]="item.raw" />
                             </div>
                             <div class="stream-actions">
+                              <button
+                                mat-stroked-button
+                                (click)="copyEmailJson(item, $event)"
+                                matTooltip="Copy message JSON for tests or GitHub issues"
+                              >
+                                <mat-icon>data_object</mat-icon>
+                                Copy JSON
+                              </button>
                               <button mat-stroked-button (click)="openReplyModal(item, $event)">
                                 <mat-icon>reply</mat-icon>
                                 Reply
@@ -686,6 +702,14 @@
                         <mat-icon>forward_to_inbox</mat-icon>
                         Forward Issue
                       </button>
+                      <button
+                        mat-stroked-button
+                        (click)="copyEmailJson(activeNl, $event)"
+                        matTooltip="Copy message JSON for tests or GitHub issues"
+                      >
+                        <mat-icon>data_object</mat-icon>
+                        Copy JSON
+                      </button>
                       @if (activeNl.newsletterMeta?.unsubscribeUrl; as unsubUrl) {
                         <a
                           mat-button
@@ -822,6 +846,14 @@
                         >
                           <mat-icon>content_copy</mat-icon>
                           Copy Code & Archive
+                        </button>
+                        <button
+                          mat-stroked-button
+                          (click)="copyEmailJson(item, $event)"
+                          matTooltip="Copy message JSON for tests or GitHub issues"
+                        >
+                          <mat-icon>data_object</mat-icon>
+                          Copy JSON
                         </button>
                         <button
                           mat-stroked-button
@@ -976,6 +1008,14 @@
                               Pay Online
                             </a>
                           }
+                          <button
+                            mat-stroked-button
+                            (click)="copyEmailJson(item, $event)"
+                            matTooltip="Copy message JSON for tests or GitHub issues"
+                          >
+                            <mat-icon>data_object</mat-icon>
+                            Copy JSON
+                          </button>
                           <button
                             mat-flat-button
                             color="primary"
@@ -1132,6 +1172,14 @@
                             >
                               Decline & Archive
                             </button>
+                            <button
+                              mat-stroked-button
+                              (click)="copyEmailJson(item, $event)"
+                              matTooltip="Copy message JSON for tests or GitHub issues"
+                            >
+                              <mat-icon>data_object</mat-icon>
+                              Copy JSON
+                            </button>
                           </div>
                         </div>
                       </div>
@@ -1284,6 +1332,14 @@
                       </div>
 
                       <div class="stream-actions">
+                        <button
+                          mat-stroked-button
+                          (click)="copyEmailJson(item, $event)"
+                          matTooltip="Copy message JSON for tests or GitHub issues"
+                        >
+                          <mat-icon>data_object</mat-icon>
+                          Copy JSON
+                        </button>
                         <button mat-stroked-button (click)="openReplyModal(item, $event)">
                           <mat-icon>reply</mat-icon>
                           Reply

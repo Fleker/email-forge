@@ -388,14 +388,42 @@ export class AppComponent implements OnInit {
 
   async copyTrackingNumber(trackingNumber: string, event?: Event): Promise<void> {
     event?.stopPropagation();
-    if (navigator.clipboard) {
+    await this.writeToClipboard(trackingNumber);
+    this.notify(`Copied tracking number ${trackingNumber}`);
+  }
+
+  buildExportableMessageJson(email: CategorizedEmail): string {
+    return JSON.stringify(email, null, 2);
+  }
+
+  async copyEmailJson(email: CategorizedEmail, event?: Event): Promise<void> {
+    event?.stopPropagation();
+    const json = this.buildExportableMessageJson(email);
+    await this.writeToClipboard(json);
+    this.notify(`Copied message JSON to clipboard (${email.raw.id})`);
+  }
+
+  private async writeToClipboard(text: string): Promise<void> {
+    if (navigator.clipboard?.writeText) {
       try {
-        await navigator.clipboard.writeText(trackingNumber);
+        await navigator.clipboard.writeText(text);
+        return;
       } catch {
-        // Ignore in headless tests
+        // Fallback below if clipboard API is unavailable or denied
       }
     }
-    this.notify(`Copied tracking number ${trackingNumber}`);
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+    } catch {
+      // Ignore in headless test environments
+    }
   }
 
   async archiveEmail(email: CategorizedEmail, event?: Event): Promise<void> {
