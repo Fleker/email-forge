@@ -641,6 +641,7 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     expect(digest.orderMeta?.carrier).toBe('USPS');
     expect(digest.orderMeta?.trackingNumber).toBe('9400111899223847102934');
     expect(digest.orderMeta?.status).toBe('Out for Delivery');
+    expect(digest.orderMeta?.estimatedDelivery?.toLowerCase()).toBe('today');
     expect(digest.orderMeta?.itemsSummary).toContain('3 mailpieces & 1 package');
 
     const mailOnlyDigest = registry.categorize({

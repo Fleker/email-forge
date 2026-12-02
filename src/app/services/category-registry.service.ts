@@ -340,7 +340,7 @@ export class CategoryRegistryService {
         }
 
         const etaMatch = combined.match(
-          /(?:arriving|estimated delivery|expected delivery|delivers?)\s*(?:by|on|:)?\s*([A-Za-z]+(?:,\s*[A-Za-z]+\s+\d{1,2})?|\b(?:Today|Tomorrow)\b)/i
+          /\b(?:arriving|estimated delivery|expected delivery|delivers?)\b\s*(?:by|on|:)?\s*([A-Za-z]+(?:,\s*[A-Za-z]+\s+\d{1,2})?|\b(?:Today|Tomorrow)\b)/i
         );
         const totalMatch = combined.match(/(?:total|amount)\s*:?\s*(\$\d[\d,]*\.\d{2})/i) ||
           combined.match(/(\$\d[\d,]*\.\d{2})/);
