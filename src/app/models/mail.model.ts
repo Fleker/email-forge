@@ -93,9 +93,9 @@ export interface OrderMetadata {
 }
 
 export interface NotificationMetadata {
-  source: 'GitHub' | 'GitLab' | 'CI/CD' | 'Cloud' | 'Security' | 'Google Voice' | 'System';
+  source: 'GitHub' | 'GitLab' | 'CI/CD' | 'Cloud' | 'Security' | 'Google Voice' | 'Trakt' | 'System';
   repoOrProject: string;
-  kind: 'PR' | 'Issue' | 'CI' | 'Release' | 'Mention' | 'Alert' | 'SMS';
+  kind: 'PR' | 'Issue' | 'CI' | 'Release' | 'Mention' | 'Alert' | 'SMS' | 'Social';
   referenceId?: string;
   statusBadge: string;
   actionUrl?: string;

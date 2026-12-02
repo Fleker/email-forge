@@ -171,6 +171,11 @@ html, body {
   color: #166534 !important;
 }
 
+.notif-badge[data-kind='Social'] {
+  background: #fce7f3 !important;
+  color: #9d174d !important;
+}
+
 .notif-contact-chip {
   font-size: 12px;
   font-weight: 700;

@@ -1345,6 +1345,28 @@ export class GmailApiService {
         labels: ['INBOX', 'UNREAD'],
         headers: {},
       },
+      {
+        id: 'msg_notif_trakt',
+        threadId: 'th_notif_trakt',
+        accountId: 'acct_personal',
+        accountEmail: 'nick.personal@gmail.com',
+        fromName: 'Trakt',
+        fromEmail: 'notifications@trakt.tv',
+        toEmail: 'nick.personal@gmail.com',
+        subject: 'cinephile_sam reacted to your comment on Severance S2E10',
+        snippet: 'cinephile_sam reacted with 🔥 to your comment on Severance.',
+        bodyText:
+          'cinephile_sam reacted to your comment on Severance S2E10:\n"That finale twist in the severed floor completely reframed season 1!"\n\nView comment: https://trakt.tv/comments/984721',
+        bodyHtml: '',
+        timestamp: '2026-11-16T15:50:00Z',
+        unread: true,
+        starred: false,
+        archived: false,
+        labels: ['INBOX', 'UNREAD'],
+        headers: {
+          'list-unsubscribe': '<https://trakt.tv/settings/notifications>',
+        },
+      },
 
       // 6. Newsletters
       {

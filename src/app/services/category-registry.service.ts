@@ -540,11 +540,11 @@ export class CategoryRegistryService {
       label: 'Notifications',
       icon: 'notifications_active',
       badgeColor: '#d97706',
-      description: 'GitHub PRs, Issues, CI/CD runs, Google Voice texts, and service alerts',
+      description: 'GitHub PRs, Issues, CI/CD runs, Google Voice texts, Trakt activity, and service alerts',
       priority: 70,
       viewTemplate: 'notifications_rollup',
       match: (email: RawEmailMessage) => {
-        if (this.isGoogleVoiceEmail(email)) {
+        if (this.isGoogleVoiceEmail(email) || this.isTraktNotification(email)) {
           return true;
         }
         const from = email.fromEmail.toLowerCase();
@@ -577,6 +577,36 @@ export class CategoryRegistryService {
             senderContact: parsed.contact,
             parsedMessage: parsed.message,
             actionUrl: 'https://voice.google.com/',
+          };
+          return { notificationMeta };
+        }
+
+        if (this.isTraktNotification(email)) {
+          const combined = `${email.subject}\n${email.bodyText}\n${email.snippet}`;
+          let statusBadge = 'Trakt Update';
+          if (/\b(reacted|reaction|liked)\b/i.test(combined)) {
+            statusBadge = 'Reaction';
+          } else if (/\b(replied|reply)\b/i.test(combined)) {
+            statusBadge = 'Reply';
+          } else if (/\b(mentioned)\b/i.test(combined)) {
+            statusBadge = 'Mentioned';
+          } else if (/\b(comment|commented|shout)\b/i.test(combined)) {
+            statusBadge = 'Comment';
+          }
+
+          const actorMatch = combined.match(
+            /(?:^|\n)(@?[\w.-]{2,32})\s+(?:reacted|liked|replied|commented|mentioned|left a comment)/i
+          );
+          const urlMatch = combined.match(/https?:\/\/(?:[\w.-]+\.)?trakt\.tv\/[^\s"'<>]+/i);
+
+          const notificationMeta: NotificationMetadata = {
+            source: 'Trakt',
+            repoOrProject: 'Trakt',
+            kind: 'Social',
+            statusBadge,
+            senderContact: actorMatch ? actorMatch[1] : undefined,
+            parsedMessage: email.subject,
+            actionUrl: urlMatch ? urlMatch[0] : 'https://trakt.tv/',
           };
           return { notificationMeta };
         }
@@ -717,6 +747,23 @@ export class CategoryRegistryService {
       default:
         return `https://www.google.com/search?q=${encodeURIComponent(trackingNumber)}`;
     }
+  }
+
+  private isTraktNotification(email: RawEmailMessage): boolean {
+    const fromEmail = email.fromEmail.toLowerCase();
+    const fromName = email.fromName.toLowerCase();
+    const isTrakt = fromEmail.includes('trakt.tv') || fromName.includes('trakt');
+    if (!isTrakt) return false;
+    const combined = `${email.subject} ${email.snippet} ${email.bodyText}`;
+    if (/\b(% off|vip sale|discount|upgrade to vip|special offer)\b/i.test(combined)) {
+      return false;
+    }
+    return (
+      fromEmail.includes('notifications@trakt.tv') ||
+      /\b(reacted|reaction|liked your comment|commented|replied to your comment|new reply|new comment|mentioned you|followed you|shout)\b/i.test(
+        combined
+      )
+    );
   }
 
   private isGoogleVoiceEmail(email: RawEmailMessage): boolean {

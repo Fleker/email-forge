@@ -111,7 +111,7 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
 
     app.selectCategory('notifications');
     expect(app.activeViewTemplate()).toBe('notifications_rollup');
-    expect(app.notificationGroups().length).toBe(3);
+    expect(app.notificationGroups().length).toBe(4);
 
     app.selectCategory('newsletters');
     expect(app.activeViewTemplate()).toBe('newsletters_reader');
@@ -801,5 +801,60 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     expect(voicemail.notificationMeta?.senderContact).toBe(
       'Dentist Office (555) 444-3333'
     );
+  });
+
+  it('should classify Trakt reactions and comments as notifications', () => {
+    const registry = TestBed.inject(CategoryRegistryService);
+    const reaction = registry.categorize({
+      id: 'trakt_1',
+      threadId: 'th_tr1',
+      accountId: 'acct_personal',
+      accountEmail: 'nick.personal@gmail.com',
+      fromName: 'Trakt',
+      fromEmail: 'notifications@trakt.tv',
+      toEmail: 'nick.personal@gmail.com',
+      subject: 'cinephile_sam reacted to your comment on Severance S2E10',
+      snippet: 'cinephile_sam reacted to your comment.',
+      bodyText: 'cinephile_sam reacted to your comment.\nhttps://trakt.tv/comments/984721',
+      bodyHtml: '',
+      timestamp: '2026-11-16T15:50:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {
+        'list-unsubscribe': '<https://trakt.tv/settings/notifications>',
+      },
+    });
+
+    expect(reaction.categoryId).toBe('notifications');
+    expect(reaction.notificationMeta?.source).toBe('Trakt');
+    expect(reaction.notificationMeta?.repoOrProject).toBe('Trakt');
+    expect(reaction.notificationMeta?.kind).toBe('Social');
+    expect(reaction.notificationMeta?.statusBadge).toBe('Reaction');
+    expect(reaction.notificationMeta?.senderContact).toBe('cinephile_sam');
+    expect(reaction.notificationMeta?.actionUrl).toBe('https://trakt.tv/comments/984721');
+
+    const reply = registry.categorize({
+      id: 'trakt_2',
+      threadId: 'th_tr2',
+      accountId: 'acct_personal',
+      accountEmail: 'nick.personal@gmail.com',
+      fromName: 'Trakt',
+      fromEmail: 'noreply@trakt.tv',
+      toEmail: 'nick.personal@gmail.com',
+      subject: 'scifi_fan replied to your comment on Dune: Part Two',
+      snippet: 'scifi_fan replied to your comment.',
+      bodyText: 'scifi_fan replied to your comment on Dune: Part Two.',
+      bodyHtml: '',
+      timestamp: '2026-11-16T15:55:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {},
+    });
+    expect(reply.categoryId).toBe('notifications');
+    expect(reply.notificationMeta?.statusBadge).toBe('Reply');
   });
 });
