@@ -25,6 +25,7 @@ import {
 } from './models/mail.model';
 import { CategoryRegistryService } from './services/category-registry.service';
 import { GmailApiService } from './services/gmail-api.service';
+import { EmailHtmlViewerComponent } from './components/email-html-viewer/email-html-viewer.component';
 
 export interface NotificationRepoGroup {
   repoOrProject: string;
@@ -50,6 +51,7 @@ export interface NotificationRepoGroup {
     MatTooltipModule,
     MatDividerModule,
     MatSnackBarModule,
+    EmailHtmlViewerComponent,
   ],
   templateUrl: './app.component.html',
   styleUrl: './app.component.scss',

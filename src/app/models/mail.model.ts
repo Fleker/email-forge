@@ -45,6 +45,13 @@ export interface SyncProgress {
   messagesTotal: number;
 }
 
+export interface InlineImageRef {
+  contentId: string;
+  mimeType: string;
+  attachmentId?: string;
+  dataUrl?: string;
+}
+
 export interface RawEmailMessage {
   id: string;
   threadId: string;
@@ -57,6 +64,7 @@ export interface RawEmailMessage {
   snippet: string;
   bodyText: string;
   bodyHtml: string;
+  inlineImages?: InlineImageRef[];
   timestamp: string;
   unread: boolean;
   starred: boolean;

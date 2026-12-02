@@ -3,6 +3,7 @@ import {
   CategorizedEmail,
   CategoryId,
   GmailAccount,
+  InlineImageRef,
   OAuthClientConfig,
   OutboundEmailRequest,
   RawEmailMessage,
@@ -38,6 +39,7 @@ export class GmailApiService {
   readonly syncProgress = signal<SyncProgress | null>(null);
   readonly lastSyncTime = signal<string | null>(null);
   readonly syncError = signal<string | null>(null);
+  private readonly resolvingInlineIds = new Set<string>();
 
   readonly categorizedEmails = computed<CategorizedEmail[]>(() => {
     // Re-evaluate whenever rawMessages or custom category plugins change
@@ -712,7 +714,7 @@ export class GmailApiService {
     const internalDateMs = Number(msgJson['internalDate']) || Date.now();
     const labelIds: string[] = msgJson['labelIds'] || [];
 
-    const { text, html } = this.extractMimeBodies(payload);
+    const { text, html, inlineImages } = this.extractMimeBodies(payload);
 
     return {
       id: msgJson['id'],
@@ -726,6 +728,7 @@ export class GmailApiService {
       snippet: msgJson['snippet'] || text.slice(0, 160),
       bodyText: text || msgJson['snippet'] || '',
       bodyHtml: html || '',
+      inlineImages: inlineImages.length > 0 ? inlineImages : undefined,
       timestamp: new Date(internalDateMs).toISOString(),
       unread: labelIds.includes('UNREAD'),
       starred: labelIds.includes('STARRED'),
@@ -733,6 +736,64 @@ export class GmailApiService {
       labels: labelIds,
       headers,
     };
+  }
+
+  async resolveInlineImages(emailId: string): Promise<void> {
+    if (this.resolvingInlineIds.has(emailId)) return;
+    const msg = this.rawMessages().find((m) => m.id === emailId);
+    if (!msg?.inlineImages?.length) return;
+
+    const pending = msg.inlineImages.filter(
+      (img) => img.attachmentId && !img.dataUrl
+    );
+    if (pending.length === 0) return;
+
+    const account = this.accounts().find((a) => a.id === msg.accountId);
+    if (!account || account.isDemo) return;
+
+    this.resolvingInlineIds.add(emailId);
+    try {
+      const token = await this.ensureValidAccessToken(account);
+      const resolvedMap = new Map<string, string>();
+
+      await Promise.all(
+        pending.map(async (img) => {
+          try {
+            const res = await this.fetchWithRetry(
+              `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(msg.id)}/attachments/${encodeURIComponent(img.attachmentId!)}`,
+              { headers: { Authorization: `Bearer ${token}` } }
+            );
+            if (!res.ok) return;
+            const json = await res.json();
+            if (json?.data) {
+              const stdBase64 = this.toStandardBase64(json.data);
+              resolvedMap.set(
+                img.contentId,
+                `data:${img.mimeType};base64,${stdBase64}`
+              );
+            }
+          } catch {
+            // Ignore individual inline image failures
+          }
+        })
+      );
+
+      if (resolvedMap.size === 0) return;
+
+      this.rawMessages.update((list) =>
+        list.map((m) => {
+          if (m.id !== emailId) return m;
+          const updatedHtml = this.replaceCidReferences(m.bodyHtml, resolvedMap);
+          const updatedImages = m.inlineImages?.map((img) => {
+            const url = resolvedMap.get(img.contentId);
+            return url ? { ...img, dataUrl: url } : img;
+          });
+          return { ...m, bodyHtml: updatedHtml, inlineImages: updatedImages };
+        })
+      );
+    } finally {
+      this.resolvingInlineIds.delete(emailId);
+    }
   }
 
   private parseAddress(raw: string): { name: string; email: string } {
@@ -748,22 +809,44 @@ export class GmailApiService {
   private extractMimeBodies(payload: Record<string, any>): {
     text: string;
     html: string;
+    inlineImages: InlineImageRef[];
   } {
     let text = '';
     let html = '';
+    const inlineImages: InlineImageRef[] = [];
+    const immediateCidMap = new Map<string, string>();
 
     const walk = (part: Record<string, any>) => {
       if (!part) return;
-      const mimeType: string = part['mimeType'] || '';
+      const mimeType: string = (part['mimeType'] || '').toLowerCase();
       const data: string | undefined = part['body']?.['data'];
-      if (data) {
+      const attachmentId: string | undefined = part['body']?.['attachmentId'];
+
+      if (data && (mimeType === 'text/plain' || mimeType === 'text/html')) {
         const decoded = this.decodeBase64Url(data);
         if (mimeType === 'text/plain' && !text) {
           text = decoded;
         } else if (mimeType === 'text/html' && !html) {
           html = decoded;
         }
+      } else if (mimeType.startsWith('image/')) {
+        const partHeaders: Array<{ name: string; value: string }> =
+          part['headers'] || [];
+        const cidHeader = partHeaders.find(
+          (h) => h.name.toLowerCase() === 'content-id'
+        );
+        const contentId = cidHeader?.value?.replace(/^[<\s]+|[>\s]+$/g, '');
+        if (contentId) {
+          if (data) {
+            const dataUrl = `data:${mimeType};base64,${this.toStandardBase64(data)}`;
+            immediateCidMap.set(contentId, dataUrl);
+            inlineImages.push({ contentId, mimeType, dataUrl });
+          } else if (attachmentId) {
+            inlineImages.push({ contentId, mimeType, attachmentId });
+          }
+        }
       }
+
       const subParts: Array<Record<string, any>> = part['parts'] || [];
       for (const sub of subParts) {
         walk(sub);
@@ -771,13 +854,42 @@ export class GmailApiService {
     };
 
     walk(payload);
-    return { text, html };
+    if (html && immediateCidMap.size > 0) {
+      html = this.replaceCidReferences(html, immediateCidMap);
+    }
+    return { text, html, inlineImages };
+  }
+
+  private replaceCidReferences(
+    html: string,
+    cidMap: Map<string, string>
+  ): string {
+    let result = html;
+    for (const [cid, dataUrl] of cidMap.entries()) {
+      const escaped = cid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      result = result.replace(new RegExp(`cid:${escaped}`, 'gi'), dataUrl);
+    }
+    return result;
+  }
+
+  private toStandardBase64(input: string): string {
+    const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
+    const pad = normalized.length % 4;
+    return pad ? normalized + '='.repeat(4 - pad) : normalized;
   }
 
   private decodeBase64Url(input: string): string {
     try {
-      const base64 = input.replace(/-/g, '+').replace(/_/g, '/');
-      return decodeURIComponent(escape(atob(base64)));
+      const base64 = this.toStandardBase64(input);
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      if (typeof TextDecoder !== 'undefined') {
+        return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+      }
+      return decodeURIComponent(escape(binary));
     } catch {
       return '';
     }
@@ -1159,7 +1271,17 @@ export class GmailApiService {
         snippet: 'Deep dive into modern message storage engines, JMAP vs IMAP protocol overhead, and stateless edge caching.',
         bodyText:
           'Legacy email protocols like IMAP (RFC 3501) were designed in 1986 for stateful folder synchronization over persistent TCP sockets.\n\n• When an account has dozens of labels, IMAP clients replicate full message bodies across multiple local mbox files.\n• Modern stateless APIs like the Gmail REST API and JMAP separate lightweight thread metadata queries from lazy MIME body fetching.\n• By storing only recent metadata and delegating full-text search to server-side indices, client memory drops by over 95%.\n\nRead the full architectural breakdown and diagrams on Substack.',
-        bodyHtml: '',
+        bodyHtml:
+          `<div style="font-family:Inter,sans-serif;color:#1e293b;">
+            <img alt="Message Architecture Diagram" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='640' height='140' viewBox='0 0 640 140'%3E%3Crect width='640' height='140' rx='12' fill='%23eff6ff'/%3E%3Crect x='28' y='38' width='160' height='64' rx='10' fill='%232563eb'/%3E%3Ctext x='108' y='75' text-anchor='middle' fill='white' font-family='sans-serif' font-size='15' font-weight='700'%3EGmail REST API%3C/text%3E%3Cpath d='M196 70 L256 70' stroke='%232563eb' stroke-width='3'/%3E%3Crect x='264' y='38' width='160' height='64' rx='10' fill='%230f172a'/%3E%3Ctext x='344' y='75' text-anchor='middle' fill='white' font-family='sans-serif' font-size='15' font-weight='700'%3EMail Forge Engine%3C/text%3E%3Cpath d='M432 70 L492 70' stroke='%232563eb' stroke-width='3'/%3E%3Crect x='500' y='38' width='112' height='64' rx='10' fill='%23059669'/%3E%3Ctext x='556' y='75' text-anchor='middle' fill='white' font-family='sans-serif' font-size='14' font-weight='700'%3ECategory UIs%3C/text%3E%3C/svg%3E" style="border-radius:10px;margin-bottom:14px;" />
+            <p>Legacy email protocols like <strong>IMAP (RFC 3501)</strong> were designed in 1986 for stateful folder synchronization over persistent TCP sockets.</p>
+            <ul>
+              <li>When an account has dozens of labels, IMAP clients replicate full message bodies across multiple local mbox files.</li>
+              <li>Modern stateless APIs like the <strong>Gmail REST API</strong> and <strong>JMAP</strong> separate lightweight thread metadata queries from lazy MIME body fetching.</li>
+              <li>By delegating full-text search to server-side indices, client memory drops by over <strong>95%</strong>.</li>
+            </ul>
+            <p><a href="https://bytebytego.substack.com">Read the full architectural breakdown on Substack →</a></p>
+          </div>`,
         timestamp: '2026-11-16T11:00:00Z',
         unread: true,
         starred: true,

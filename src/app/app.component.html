@@ -618,9 +618,7 @@
                   }
 
                   <div class="reader-body">
-                    @for (para of activeNl.raw.bodyText.split('\n\n'); track $index) {
-                      <p>{{ para }}</p>
-                    }
+                    <app-email-html-viewer [email]="activeNl.raw" />
                   </div>
                 </mat-card>
               }
@@ -1004,7 +1002,9 @@
                   </div>
 
                   <h3 class="stream-subject">{{ item.raw.subject }}</h3>
-                  <p class="stream-snippet">{{ item.raw.bodyText || item.raw.snippet }}</p>
+                  <div class="stream-body">
+                    <app-email-html-viewer [email]="item.raw" />
+                  </div>
 
                   <div class="stream-actions">
                     <button mat-stroked-button (click)="openReplyModal(item, $event)">

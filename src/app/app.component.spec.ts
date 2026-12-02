@@ -4,6 +4,10 @@ import { AppComponent } from './app.component';
 import { CategoryRegistryService } from './services/category-registry.service';
 import { GmailApiService } from './services/gmail-api.service';
 import { RawEmailMessage } from './models/mail.model';
+import {
+  hasVisibleHtmlContent,
+  sanitizeEmailHtml,
+} from './components/email-html-viewer/email-html-viewer.component';
 
 describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
   beforeEach(async () => {
@@ -407,5 +411,73 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
       .filter((u) => u.includes('format=full'));
     expect(fullBodyFetchesOnResync.length).toBe(0);
     expect(gmail.rawMessages().length).toBe(5);
+  });
+
+  it('should sanitize email HTML, strip scripts/handlers, preserve images, and rewrite inline cid parts', () => {
+    const dirtyHtml = `
+      <div>
+        <script>alert('xss')</script>
+        <img src="https://example.com/photo.png" onerror="evil()" alt="Photo">
+        <a href="https://example.com/article">Read</a>
+        <a href="javascript:alert(1)">Bad Link</a>
+      </div>
+    `;
+    const clean = sanitizeEmailHtml(dirtyHtml);
+    expect(clean).not.toContain('<script>');
+    expect(clean).not.toContain('onerror');
+    expect(clean).not.toContain('javascript:');
+    expect(clean).toContain('https://example.com/photo.png');
+    expect(clean).toContain('target="_blank"');
+    expect(clean).toContain('rel="noopener noreferrer"');
+
+    // Script-only JSON-LD HTML should NOT count as renderable HTML
+    const jsonLdOnly = `<script type="application/ld+json">{"@type":"Order"}</script>`;
+    expect(hasVisibleHtmlContent(jsonLdOnly)).toBeFalse();
+    expect(hasVisibleHtmlContent('<p>Hello <img src="https://example.com/a.png"></p>')).toBeTrue();
+
+    // Gmail inline cid: image extraction
+    const gmail = TestBed.inject(GmailApiService);
+    const parsed = gmail.parseGmailApiMessage(
+      {
+        id: 'msg_cid_1',
+        threadId: 'th_cid_1',
+        internalDate: String(Date.now()),
+        labelIds: ['INBOX', 'UNREAD'],
+        snippet: 'Inline image email',
+        payload: {
+          headers: [
+            { name: 'From', value: 'USPS Informed Delivery <USPSInformeddelivery@email.informeddelivery.usps.com>' },
+            { name: 'To', value: 'nick.personal@gmail.com' },
+            { name: 'Subject', value: 'Your Daily Digest' },
+          ],
+          mimeType: 'multipart/related',
+          parts: [
+            {
+              mimeType: 'text/html',
+              body: { data: btoa('<p>Mailpiece:</p><img src="cid:scan001@usps">') },
+            },
+            {
+              mimeType: 'image/png',
+              headers: [{ name: 'Content-ID', value: '<scan001@usps>' }],
+              body: { data: btoa('fake-png-bytes') },
+            },
+          ],
+        },
+      },
+      gmail.accounts()[0]
+    );
+
+    expect(parsed.bodyHtml).toContain('data:image/png;base64,');
+    expect(parsed.bodyHtml).not.toContain('cid:scan001@usps');
+
+    // Verify newsletter viewer renders iframe for HTML newsletter
+    const fixture = TestBed.createComponent(AppComponent);
+    const app = fixture.componentInstance;
+    app.selectCategory('newsletters');
+    fixture.detectChanges();
+    const iframe = (fixture.nativeElement as HTMLElement).querySelector(
+      'iframe.email-html-frame'
+    );
+    expect(iframe).toBeTruthy();
   });
 });
