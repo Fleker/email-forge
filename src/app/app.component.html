@@ -16,31 +16,33 @@
     </div>
 
     <!-- Account Switcher Pills -->
-    <div class="account-pills" role="region" aria-label="Account Filter">
-      <button
-        type="button"
-        class="account-pill"
-        [class.active]="selectedAccountId() === 'all'"
-        (click)="selectAccount('all')"
-      >
-        <mat-icon class="pill-icon">all_inbox</mat-icon>
-        <span>All Accounts</span>
-        <span class="pill-count">{{ accountCounts()['all'] || 0 }}</span>
-      </button>
-
-      @for (acct of accounts(); track acct.id) {
+    <div class="account-bar" role="region" aria-label="Account Filter">
+      <div class="account-pills" (wheel)="onAccountPillsWheel($event)">
         <button
           type="button"
           class="account-pill"
-          [class.active]="selectedAccountId() === acct.id"
-          [matTooltip]="acct.email + (acct.isDemo ? ' (Demo)' : ' (Live OAuth)')"
-          (click)="selectAccount(acct.id)"
+          [class.active]="selectedAccountId() === 'all'"
+          (click)="selectAccount('all')"
         >
-          <span class="acct-dot" [style.background-color]="acct.color"></span>
-          <span>{{ acct.label }}</span>
-          <span class="pill-count">{{ accountCounts()[acct.id] || 0 }}</span>
+          <mat-icon class="pill-icon">all_inbox</mat-icon>
+          <span>All Accounts</span>
+          <span class="pill-count">{{ accountCounts()['all'] || 0 }}</span>
         </button>
-      }
+
+        @for (acct of accounts(); track acct.id) {
+          <button
+            type="button"
+            class="account-pill"
+            [class.active]="selectedAccountId() === acct.id"
+            [matTooltip]="acct.email + (acct.isDemo ? ' (Demo)' : ' (Live OAuth)')"
+            (click)="selectAccount(acct.id)"
+          >
+            <span class="acct-dot" [style.background-color]="acct.color"></span>
+            <span>{{ acct.label }}</span>
+            <span class="pill-count">{{ accountCounts()[acct.id] || 0 }}</span>
+          </button>
+        }
+      </div>
 
       <button
         mat-stroked-button

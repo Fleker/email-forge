@@ -27,6 +27,17 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     expect(compiled.querySelector('[aria-label="Reset demo data"]')).toBeNull();
   });
 
+  it('should render the header inboxes bar with horizontal scrolling enabled', () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+    const pills = compiled.querySelector('.account-pills') as HTMLElement | null;
+    expect(pills).toBeTruthy();
+    const style = window.getComputedStyle(pills!);
+    expect(style.overflowX).toBe('auto');
+    expect(style.flexWrap).toBe('nowrap');
+  });
+
   it('should categorize all 6 built-in categories and extract structured metadata', () => {
     const registry = TestBed.inject(CategoryRegistryService);
     const gmail = TestBed.inject(GmailApiService);

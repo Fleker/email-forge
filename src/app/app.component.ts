@@ -278,6 +278,15 @@ export class AppComponent implements OnInit {
     this.selectedAccountId.set(accountId);
   }
 
+  onAccountPillsWheel(event: WheelEvent): void {
+    const el = event.currentTarget as HTMLElement | null;
+    if (!el || el.scrollWidth <= el.clientWidth) return;
+    if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+      el.scrollLeft += event.deltaY;
+      event.preventDefault();
+    }
+  }
+
   selectCategory(categoryId: CategoryId): void {
     this.selectedCategoryId.set(categoryId);
     this.selectedEmailId.set(null);
