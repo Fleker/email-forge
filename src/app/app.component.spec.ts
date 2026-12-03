@@ -290,8 +290,11 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     expect(parsed.bodyText).toContain('774123');
   });
 
-  it('should paginate all unread emails across multiple pages and multiple accounts', async () => {
+  it('should paginate all unread emails and recent inbox emails across multiple pages and accounts in one sync', async () => {
     const gmail = TestBed.inject(GmailApiService);
+    gmail.retryBaseDelayMs = 1;
+    gmail.batchPacingMs = 0;
+
     const liveAccounts = [
       {
         id: 'acct_live_1',
@@ -315,55 +318,71 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     gmail.accounts.set(liveAccounts);
     gmail.rawMessages.set([]);
 
-    const requestedUrls: string[] = [];
     const fetchSpy = spyOn(window, 'fetch').and.callFake(
       async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
-        requestedUrls.push(url);
         const auth = (init?.headers as Record<string, string>)?.['Authorization'];
 
-        // Account 1: 2 pages of unread emails (with one duplicate ID across pages)
+        // Account 1: 2 pages of unread emails + 1 recent INBOX query containing a read email
         if (auth === 'Bearer token-1' && url.includes('/messages?')) {
-          expect(url).toContain('q=in%3Ainbox+is%3Aunread');
-          if (!url.includes('pageToken=')) {
+          expect(url).toContain('labelIds=INBOX');
+          if (url.includes('labelIds=UNREAD')) {
+            if (!url.includes('pageToken=')) {
+              return new Response(
+                JSON.stringify({
+                  messages: [
+                    { id: 'a1_m1', threadId: 't1' },
+                    { id: 'a1_m2', threadId: 't2' },
+                  ],
+                  nextPageToken: 'page_2_token',
+                }),
+                { status: 200 }
+              );
+            }
+            expect(url).toContain('pageToken=page_2_token');
             return new Response(
               JSON.stringify({
                 messages: [
-                  { id: 'a1_m1', threadId: 't1' },
                   { id: 'a1_m2', threadId: 't2' },
+                  { id: 'a1_m3_old_unread', threadId: 't3' },
                 ],
-                nextPageToken: 'page_2_token',
               }),
               { status: 200 }
             );
           }
-          expect(url).toContain('pageToken=page_2_token');
+          // Recent INBOX list (includes read inbox message a1_m4_read)
           return new Response(
             JSON.stringify({
               messages: [
-                { id: 'a1_m2', threadId: 't2' },
-                { id: 'a1_m3', threadId: 't3' },
+                { id: 'a1_m1', threadId: 't1' },
+                { id: 'a1_m4_read', threadId: 't4r' },
               ],
             }),
             { status: 200 }
           );
         }
 
-        // Account 2: 2 pages of unread emails
+        // Account 2: 2 pages of unread emails + recent INBOX list
         if (auth === 'Bearer token-2' && url.includes('/messages?')) {
-          if (!url.includes('pageToken=')) {
+          if (url.includes('labelIds=UNREAD')) {
+            if (!url.includes('pageToken=')) {
+              return new Response(
+                JSON.stringify({
+                  messages: [{ id: 'a2_m1', threadId: 't4' }],
+                  nextPageToken: 'acct2_page2',
+                }),
+                { status: 200 }
+              );
+            }
             return new Response(
               JSON.stringify({
-                messages: [{ id: 'a2_m1', threadId: 't4' }],
-                nextPageToken: 'acct2_page2',
+                messages: [{ id: 'a2_m2', threadId: 't5' }],
               }),
               { status: 200 }
             );
           }
           return new Response(
-            JSON.stringify({
-              messages: [{ id: 'a2_m2', threadId: 't5' }],
-            }),
+            JSON.stringify({ messages: [{ id: 'a2_m1', threadId: 't4' }] }),
             { status: 200 }
           );
         }
@@ -371,18 +390,19 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
         // Individual message payload fetches
         const idMatch = url.match(/\/messages\/([^?]+)\?format=full/);
         const msgId = idMatch ? decodeURIComponent(idMatch[1]) : 'unknown';
+        const isReadMsg = msgId === 'a1_m4_read';
         return new Response(
           JSON.stringify({
             id: msgId,
             threadId: `th_${msgId}`,
             internalDate: String(Date.now()),
-            labelIds: ['INBOX', 'UNREAD'],
+            labelIds: isReadMsg ? ['INBOX'] : ['INBOX', 'UNREAD'],
             snippet: `Body for ${msgId}`,
             payload: {
               headers: [
                 { name: 'From', value: 'Sender <sender@example.com>' },
                 { name: 'To', value: auth === 'Bearer token-1' ? 'first@gmail.com' : 'second@gmail.com' },
-                { name: 'Subject', value: `Unread ${msgId}` },
+                { name: 'Subject', value: `Message ${msgId}` },
               ],
               mimeType: 'text/plain',
               body: { data: btoa(`Full text for ${msgId}`) },
@@ -396,8 +416,16 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     await gmail.syncAllAccounts();
 
     const syncedIds = gmail.rawMessages().map((m) => m.id).sort();
-    expect(syncedIds).toEqual(['a1_m1', 'a1_m2', 'a1_m3', 'a2_m1', 'a2_m2']);
-    expect(gmail.rawMessages().every((m) => m.unread)).toBeTrue();
+    expect(syncedIds).toEqual([
+      'a1_m1',
+      'a1_m2',
+      'a1_m3_old_unread',
+      'a1_m4_read',
+      'a2_m1',
+      'a2_m2',
+    ]);
+    expect(gmail.rawMessages().find((m) => m.id === 'a1_m4_read')?.unread).toBeFalse();
+    expect(gmail.rawMessages().find((m) => m.id === 'a1_m3_old_unread')?.unread).toBeTrue();
     expect(gmail.isSyncing()).toBeFalse();
     expect(gmail.syncProgress()).toBeNull();
     expect(gmail.syncError()).toBeNull();
@@ -410,7 +438,121 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
       .map((a) => String(a[0]))
       .filter((u) => u.includes('format=full'));
     expect(fullBodyFetchesOnResync.length).toBe(0);
-    expect(gmail.rawMessages().length).toBe(5);
+    expect(gmail.rawMessages().length).toBe(6);
+  });
+
+  it('should recover from Gmail 403 userRateLimitExceeded, 429, and 401 token expiry in a single sync', async () => {
+    const gmail = TestBed.inject(GmailApiService);
+    gmail.retryBaseDelayMs = 1;
+    gmail.batchPacingMs = 0;
+    gmail.saveOAuthConfig({
+      clientId: 'cid',
+      clientSecret: 'csec',
+      redirectUri: 'http://localhost:4205/',
+    });
+    gmail.accounts.set([
+      {
+        id: 'acct_rate',
+        email: 'heavy@gmail.com',
+        label: 'Heavy',
+        color: '#2563eb',
+        accessToken: 'stale-token',
+        refreshToken: 'refresh-xyz',
+        expiresAt: Date.now() + 3600_000,
+        isDemo: false,
+      },
+    ]);
+    gmail.rawMessages.set([]);
+
+    const attempts = new Map<string, number>();
+
+    spyOn(window, 'fetch').and.callFake(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const auth = (init?.headers as Record<string, string>)?.['Authorization'];
+
+        // OAuth token refresh endpoint
+        if (url.includes('oauth2.googleapis.com/token')) {
+          return new Response(
+            JSON.stringify({ access_token: 'fresh-token', expires_in: 3600 }),
+            { status: 200 }
+          );
+        }
+
+        if (url.includes('/messages?')) {
+          if (url.includes('labelIds=UNREAD')) {
+            return new Response(
+              JSON.stringify({
+                messages: [
+                  { id: 'm_403', threadId: 't1' },
+                  { id: 'm_429', threadId: 't2' },
+                  { id: 'm_401', threadId: 't3' },
+                ],
+              }),
+              { status: 200 }
+            );
+          }
+          return new Response(JSON.stringify({ messages: [] }), { status: 200 });
+        }
+
+        const idMatch = url.match(/\/messages\/([^?]+)\?format=full/);
+        const msgId = idMatch ? decodeURIComponent(idMatch[1]) : 'unknown';
+        const count = (attempts.get(msgId) || 0) + 1;
+        attempts.set(msgId, count);
+
+        // Simulate Gmail 403 userRateLimitExceeded on first 2 tries
+        if (msgId === 'm_403' && count <= 2) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: 403,
+                errors: [{ reason: 'userRateLimitExceeded' }],
+              },
+            }),
+            { status: 403 }
+          );
+        }
+
+        // Simulate HTTP 429 on first 2 tries
+        if (msgId === 'm_429' && count <= 2) {
+          return new Response('Rate Limit Exceeded', { status: 429 });
+        }
+
+        // Simulate mid-sync 401 token expiry until refreshed
+        if (msgId === 'm_401' && auth === 'Bearer stale-token') {
+          return new Response('Unauthorized', { status: 401 });
+        }
+
+        return new Response(
+          JSON.stringify({
+            id: msgId,
+            threadId: `th_${msgId}`,
+            internalDate: String(Date.now()),
+            labelIds: ['INBOX', 'UNREAD'],
+            snippet: `Recovered ${msgId}`,
+            payload: {
+              headers: [
+                { name: 'From', value: 'Sender <sender@example.com>' },
+                { name: 'To', value: 'heavy@gmail.com' },
+                { name: 'Subject', value: `Recovered ${msgId}` },
+              ],
+              mimeType: 'text/plain',
+              body: { data: btoa(`Recovered body ${msgId}`) },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+    );
+
+    await gmail.syncAllAccounts();
+
+    expect(gmail.syncError()).toBeNull();
+    expect(gmail.rawMessages().map((m) => m.id).sort()).toEqual([
+      'm_401',
+      'm_403',
+      'm_429',
+    ]);
   });
 
   it('should sanitize email HTML, strip scripts/handlers, preserve images, and rewrite inline cid parts', () => {

@@ -51,6 +51,8 @@ export interface SyncProgress {
   pagesFetched: number;
   messagesFetched: number;
   messagesTotal: number;
+  phase?: 'listing' | 'fetching' | 'retrying';
+  currentAccount?: string;
 }
 
 export interface InlineImageRef {

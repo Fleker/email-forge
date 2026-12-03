@@ -40,6 +40,9 @@ export class GmailApiService {
   readonly lastSyncTime = signal<string | null>(null);
   readonly syncError = signal<string | null>(null);
   private readonly resolvingInlineIds = new Set<string>();
+  /** Configurable pacing/backoff timings (overridable in unit tests). */
+  retryBaseDelayMs = 400;
+  batchPacingMs = 120;
 
   readonly categorizedEmails = computed<CategorizedEmail[]>(() => {
     // Re-evaluate whenever rawMessages or custom category plugins change
@@ -162,7 +165,24 @@ export class GmailApiService {
     };
 
     this.upsertAccount(account);
-    await this.syncAccountMessages(account);
+    this.isSyncing.set(true);
+    this.syncError.set(null);
+    this.syncProgress.set({
+      accountsCompleted: 0,
+      accountsTotal: 1,
+      pagesFetched: 0,
+      messagesFetched: 0,
+      messagesTotal: 0,
+      phase: 'listing',
+      currentAccount: account.label,
+    });
+    try {
+      await this.syncAccountMessages(account);
+      this.lastSyncTime.set(new Date().toLocaleTimeString());
+    } finally {
+      this.isSyncing.set(false);
+      this.syncProgress.set(null);
+    }
     return account;
   }
 
@@ -187,21 +207,27 @@ export class GmailApiService {
     this.saveCachedMessages(remainingMessages);
   }
 
-  async ensureValidAccessToken(account: GmailAccount): Promise<string> {
+  async ensureValidAccessToken(
+    account: GmailAccount,
+    forceRefresh = false
+  ): Promise<string> {
     if (account.isDemo) {
       return 'demo-token';
     }
+    const latest =
+      this.accounts().find((a) => a.id === account.id) || account;
     if (
-      account.accessToken &&
-      account.expiresAt &&
-      Date.now() < account.expiresAt - 60_000
+      !forceRefresh &&
+      latest.accessToken &&
+      latest.expiresAt &&
+      Date.now() < latest.expiresAt - 60_000
     ) {
-      return account.accessToken;
+      return latest.accessToken;
     }
 
-    if (!account.refreshToken) {
+    if (!latest.refreshToken) {
       throw new Error(
-        `Missing refresh token for ${account.email}. Re-connect with prompt=consent.`
+        `Missing refresh token for ${latest.email}. Re-connect with prompt=consent.`
       );
     }
 
@@ -212,18 +238,18 @@ export class GmailApiService {
       body: new URLSearchParams({
         client_id: cfg.clientId,
         client_secret: cfg.clientSecret,
-        refresh_token: account.refreshToken,
+        refresh_token: latest.refreshToken,
         grant_type: 'refresh_token',
       }),
     });
 
     if (!res.ok) {
-      throw new Error(`Token refresh failed for ${account.email}`);
+      throw new Error(`Token refresh failed for ${latest.email}`);
     }
 
     const data = await res.json();
     const updatedAccount: GmailAccount = {
-      ...account,
+      ...latest,
       accessToken: data.access_token,
       expiresAt: Date.now() + (data.expires_in || 3600) * 1000,
     };
@@ -241,24 +267,28 @@ export class GmailApiService {
       pagesFetched: 0,
       messagesFetched: 0,
       messagesTotal: 0,
+      phase: 'listing',
     });
 
     const errors: string[] = [];
     try {
-      await Promise.all(
-        liveAccounts.map(async (acct) => {
-          try {
-            await this.syncAccountMessages(acct);
-          } catch (err: unknown) {
-            const msg = err instanceof Error ? err.message : String(err);
-            errors.push(`${acct.email}: ${msg}`);
-          } finally {
-            this.syncProgress.update((p) =>
-              p ? { ...p, accountsCompleted: p.accountsCompleted + 1 } : p
-            );
-          }
-        })
-      );
+      // Sync accounts sequentially so multiple accounts sharing one GCP OAuth client
+      // never pile up simultaneous bursts against Gmail's per-second rate limits.
+      for (const acct of liveAccounts) {
+        this.syncProgress.update((p) =>
+          p ? { ...p, phase: 'listing', currentAccount: acct.label } : p
+        );
+        try {
+          await this.syncAccountMessages(acct);
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          errors.push(`${acct.email}: ${msg}`);
+        } finally {
+          this.syncProgress.update((p) =>
+            p ? { ...p, accountsCompleted: p.accountsCompleted + 1 } : p
+          );
+        }
+      }
       if (errors.length > 0) {
         this.syncError.set(errors.join('; '));
       }
@@ -271,45 +301,80 @@ export class GmailApiService {
 
   async syncAccountMessages(account: GmailAccount): Promise<void> {
     if (account.isDemo) return;
-    const token = await this.ensureValidAccessToken(account);
 
-    // 1. Paginate through ALL unread inbox messages using nextPageToken
     const allRefs: Array<{ id: string; threadId: string }> = [];
     const seenIds = new Set<string>();
-    let pageToken: string | undefined;
+    const unreadIds = new Set<string>();
 
+    const addPageRefs = (
+      pageRefs: Array<{ id: string; threadId: string }>,
+      markAsUnread: boolean
+    ): number => {
+      let newlyDiscovered = 0;
+      for (const ref of pageRefs) {
+        if (!ref?.id) continue;
+        if (markAsUnread) {
+          unreadIds.add(ref.id);
+        }
+        if (!seenIds.has(ref.id)) {
+          seenIds.add(ref.id);
+          allRefs.push(ref);
+          newlyDiscovered++;
+        }
+      }
+      return newlyDiscovered;
+    };
+
+    // 1A. Full unbounded pagination of ALL unread inbox messages (even buried years back)
+    //     Uses Gmail's authoritative labelIds index with maxResults=500 per page.
+    let unreadPageToken: string | undefined;
     do {
-      const params = new URLSearchParams({
-        q: 'in:inbox is:unread',
-        maxResults: '100',
-      });
-      if (pageToken) {
-        params.set('pageToken', pageToken);
+      const params = new URLSearchParams();
+      params.append('labelIds', 'INBOX');
+      params.append('labelIds', 'UNREAD');
+      params.set('maxResults', '500');
+      if (unreadPageToken) {
+        params.set('pageToken', unreadPageToken);
       }
 
       const listUrl = `https://gmail.googleapis.com/gmail/v1/users/me/messages?${params.toString()}`;
-      const listRes = await this.fetchWithRetry(listUrl, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const listRes = await this.authorizedFetchWithRetry(listUrl, {}, account);
       if (!listRes.ok) {
         throw new Error(
-          `Failed to list messages for ${account.email} (HTTP ${listRes.status})`
+          `Failed to list unread inbox messages for ${account.email} (HTTP ${listRes.status})`
         );
       }
 
       const listData = await listRes.json();
       const pageRefs: Array<{ id: string; threadId: string }> =
         listData.messages || [];
-      let newlyDiscovered = 0;
-      for (const ref of pageRefs) {
-        if (ref?.id && !seenIds.has(ref.id)) {
-          seenIds.add(ref.id);
-          allRefs.push(ref);
-          newlyDiscovered++;
-        }
-      }
+      const newlyDiscovered = addPageRefs(pageRefs, true);
 
-      pageToken = listData.nextPageToken || undefined;
+      unreadPageToken = listData.nextPageToken || undefined;
+      this.syncProgress.update((p) =>
+        p
+          ? {
+              ...p,
+              phase: 'listing',
+              pagesFetched: p.pagesFetched + 1,
+              messagesTotal: p.messagesTotal + newlyDiscovered,
+            }
+          : p
+      );
+    } while (unreadPageToken);
+
+    // 1B. Also fetch recent INBOX messages (including READ emails still sitting in your real inbox)
+    //     so read inbox emails and messages expanded in Mail Forge never disappear on sync.
+    const recentParams = new URLSearchParams();
+    recentParams.append('labelIds', 'INBOX');
+    recentParams.set('maxResults', '500');
+    const recentUrl = `https://gmail.googleapis.com/gmail/v1/users/me/messages?${recentParams.toString()}`;
+    const recentRes = await this.authorizedFetchWithRetry(recentUrl, {}, account);
+    if (recentRes.ok) {
+      const recentData = await recentRes.json();
+      const recentRefs: Array<{ id: string; threadId: string }> =
+        recentData.messages || [];
+      const newlyDiscovered = addPageRefs(recentRefs, false);
       this.syncProgress.update((p) =>
         p
           ? {
@@ -319,9 +384,9 @@ export class GmailApiService {
             }
           : p
       );
-    } while (pageToken);
+    }
 
-    // 2. Reuse cached immutable payloads for already-synced unread messages
+    // 2. Reuse cached immutable payloads for already-synced messages while refreshing read/unread flags
     const existingById = new Map<string, RawEmailMessage>();
     for (const msg of this.rawMessages()) {
       if (msg.accountId === account.id) {
@@ -329,78 +394,273 @@ export class GmailApiService {
       }
     }
 
-    const reusedMessages: RawEmailMessage[] = [];
+    const resolvedById = new Map<string, RawEmailMessage>();
     const refsToFetch: Array<{ id: string; threadId: string }> = [];
     for (const ref of allRefs) {
       const cached = existingById.get(ref.id);
       if (cached) {
-        reusedMessages.push({ ...cached, unread: true, archived: false });
+        resolvedById.set(ref.id, {
+          ...cached,
+          unread: unreadIds.has(ref.id),
+          archived: false,
+        });
       } else {
         refsToFetch.push(ref);
       }
     }
 
-    if (reusedMessages.length > 0) {
+    if (resolvedById.size > 0) {
       this.syncProgress.update((p) =>
-        p
-          ? { ...p, messagesFetched: p.messagesFetched + reusedMessages.length }
-          : p
+        p ? { ...p, messagesFetched: p.messagesFetched + resolvedById.size } : p
       );
     }
 
-    // 3. Fetch missing full message payloads in rate-limit-friendly concurrent batches
-    const FETCH_BATCH_SIZE = 12;
-    const fetchedMessages: RawEmailMessage[] = [];
+    // Helper to merge incrementally fetched messages into live UI state
+    const flushAccountState = (pruneRemoved: boolean) => {
+      this.rawMessages.update((current) => {
+        const otherAccountMessages = current.filter(
+          (m) => m.accountId !== account.id
+        );
+        if (pruneRemoved) {
+          return [...otherAccountMessages, ...Array.from(resolvedById.values())];
+        }
+        const mergedForAcct = new Map<string, RawEmailMessage>();
+        for (const msg of current) {
+          if (msg.accountId === account.id) {
+            mergedForAcct.set(msg.id, msg);
+          }
+        }
+        for (const [id, msg] of resolvedById.entries()) {
+          mergedForAcct.set(id, msg);
+        }
+        return [...otherAccountMessages, ...Array.from(mergedForAcct.values())];
+      });
+    };
+
+    // 3. Fetch missing full message payloads in quota-safe batches with live UI streaming
+    const FETCH_BATCH_SIZE = 6;
+    const failedRefs: Array<{ id: string; threadId: string }> = [];
+
+    this.syncProgress.update((p) => (p ? { ...p, phase: 'fetching' } : p));
 
     for (let i = 0; i < refsToFetch.length; i += FETCH_BATCH_SIZE) {
       const batch = refsToFetch.slice(i, i + FETCH_BATCH_SIZE);
       const batchResults = await Promise.all(
         batch.map(async (ref) => {
-          const msgRes = await this.fetchWithRetry(
-            `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(ref.id)}?format=full`,
-            {
-              headers: { Authorization: `Bearer ${token}` },
+          try {
+            const msgRes = await this.authorizedFetchWithRetry(
+              `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(ref.id)}?format=full`,
+              {},
+              account
+            );
+            if (msgRes.status === 404) {
+              return { ref, message: null, permanentMiss: true };
             }
-          );
-          if (!msgRes.ok) return null;
-          const msgJson = await msgRes.json();
-          return this.parseGmailApiMessage(msgJson, account);
+            if (!msgRes.ok) {
+              return { ref, message: null, permanentMiss: false };
+            }
+            const msgJson = await msgRes.json();
+            return {
+              ref,
+              message: this.parseGmailApiMessage(msgJson, account),
+              permanentMiss: false,
+            };
+          } catch {
+            return { ref, message: null, permanentMiss: false };
+          }
         })
       );
 
-      for (const parsed of batchResults) {
-        if (parsed) {
-          fetchedMessages.push(parsed);
+      let batchSucceeded = 0;
+      for (const item of batchResults) {
+        if (item.message) {
+          resolvedById.set(item.message.id, item.message);
+          batchSucceeded++;
+        } else if (!item.permanentMiss) {
+          failedRefs.push(item.ref);
         }
       }
 
       this.syncProgress.update((p) =>
-        p ? { ...p, messagesFetched: p.messagesFetched + batch.length } : p
+        p ? { ...p, messagesFetched: p.messagesFetched + batchSucceeded } : p
       );
+
+      if (batchSucceeded > 0) {
+        flushAccountState(false);
+      }
+
+      if (i + FETCH_BATCH_SIZE < refsToFetch.length && this.batchPacingMs > 0) {
+        await this.delay(this.batchPacingMs);
+      }
     }
 
-    // 4. Atomically merge this account's full unread list with all other accounts
-    const accountUnreadMessages = [...reusedMessages, ...fetchedMessages];
-    this.rawMessages.update((current) => {
-      const otherAccountMessages = current.filter(
-        (m) => m.accountId !== account.id
-      );
-      return [...otherAccountMessages, ...accountUnreadMessages];
-    });
+    // 4. Automatic slower second-chance recovery pass for any transient/rate-limited failures
+    const stillFailed: Array<{ id: string; threadId: string }> = [];
+    if (failedRefs.length > 0) {
+      this.syncProgress.update((p) => (p ? { ...p, phase: 'retrying' } : p));
+      if (this.retryBaseDelayMs > 0) {
+        await this.delay(Math.min(this.retryBaseDelayMs * 2, 1500));
+      }
+
+      const RECOVERY_BATCH_SIZE = 2;
+      for (let i = 0; i < failedRefs.length; i += RECOVERY_BATCH_SIZE) {
+        const batch = failedRefs.slice(i, i + RECOVERY_BATCH_SIZE);
+        const results = await Promise.all(
+          batch.map(async (ref) => {
+            try {
+              const msgRes = await this.authorizedFetchWithRetry(
+                `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(ref.id)}?format=full`,
+                {},
+                account,
+                5
+              );
+              if (msgRes.status === 404) {
+                return { ref, message: null, permanentMiss: true };
+              }
+              if (!msgRes.ok) {
+                return { ref, message: null, permanentMiss: false };
+              }
+              const msgJson = await msgRes.json();
+              return {
+                ref,
+                message: this.parseGmailApiMessage(msgJson, account),
+                permanentMiss: false,
+              };
+            } catch {
+              return { ref, message: null, permanentMiss: false };
+            }
+          })
+        );
+
+        let recovered = 0;
+        for (const item of results) {
+          if (item.message) {
+            resolvedById.set(item.message.id, item.message);
+            recovered++;
+          } else if (!item.permanentMiss) {
+            stillFailed.push(item.ref);
+          }
+        }
+
+        if (recovered > 0) {
+          this.syncProgress.update((p) =>
+            p ? { ...p, messagesFetched: p.messagesFetched + recovered } : p
+          );
+          flushAccountState(false);
+        }
+
+        if (i + RECOVERY_BATCH_SIZE < failedRefs.length && this.batchPacingMs > 0) {
+          await this.delay(this.batchPacingMs * 2);
+        }
+      }
+    }
+
+    // 5. Final atomic prune & persist (only prune after full listing succeeded)
+    flushAccountState(true);
     this.saveCachedMessages(this.rawMessages());
+
+    if (stillFailed.length > 0) {
+      throw new Error(
+        `Synced ${resolvedById.size} messages, but ${stillFailed.length} message(s) could not be fetched after retries`
+      );
+    }
+  }
+
+  private async authorizedFetchWithRetry(
+    url: string,
+    init: RequestInit,
+    account: GmailAccount,
+    maxRetries = 5
+  ): Promise<Response> {
+    let token = await this.ensureValidAccessToken(account);
+    let refreshedOn401 = false;
+    let attempt = 0;
+
+    while (true) {
+      let res: Response;
+      try {
+        res = await fetch(url, {
+          ...init,
+          headers: {
+            ...(init.headers as Record<string, string> | undefined),
+            Authorization: `Bearer ${token}`,
+          },
+        });
+      } catch (err) {
+        if (attempt < maxRetries) {
+          await this.delay(this.computeBackoffMs(attempt));
+          attempt++;
+          continue;
+        }
+        throw err;
+      }
+
+      // Refresh access token once if it expired mid-sync
+      if (res.status === 401 && !refreshedOn401 && account.refreshToken) {
+        refreshedOn401 = true;
+        token = await this.ensureValidAccessToken(account, true);
+        continue;
+      }
+
+      const isTransientStatus =
+        res.status === 429 ||
+        res.status === 500 ||
+        res.status === 502 ||
+        res.status === 503 ||
+        res.status === 504;
+
+      let isRateLimited403 = false;
+      if (res.status === 403 && attempt < maxRetries) {
+        try {
+          const clonedText = await res.clone().text();
+          isRateLimited403 =
+            /rateLimitExceeded|userRateLimitExceeded|quotaExceeded|backendError/i.test(
+              clonedText
+            ) && !/dailyLimitExceeded/i.test(clonedText);
+        } catch {
+          isRateLimited403 = false;
+        }
+      }
+
+      if ((isTransientStatus || isRateLimited403) && attempt < maxRetries) {
+        const retryAfterHeader = res.headers.get('Retry-After');
+        const retryAfterSec = retryAfterHeader ? Number(retryAfterHeader) : NaN;
+        const waitMs =
+          Number.isFinite(retryAfterSec) && retryAfterSec > 0
+            ? Math.min(retryAfterSec * 1000, 10_000)
+            : this.computeBackoffMs(attempt);
+        await this.delay(waitMs);
+        attempt++;
+        continue;
+      }
+
+      return res;
+    }
+  }
+
+  private computeBackoffMs(attempt: number): number {
+    const base = this.retryBaseDelayMs * Math.pow(2, attempt);
+    const jitter = Math.floor(Math.random() * Math.max(1, this.retryBaseDelayMs / 2));
+    return Math.min(base + jitter, 8000);
+  }
+
+  private delay(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   private async fetchWithRetry(
     url: string,
     init: RequestInit,
-    maxRetries = 3
+    maxRetries = 4
   ): Promise<Response> {
     let attempt = 0;
     while (true) {
       const res = await fetch(url, init);
-      if ((res.status === 429 || res.status === 503) && attempt < maxRetries) {
-        const delayMs = 250 * Math.pow(2, attempt);
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      if (
+        (res.status === 429 || res.status === 503 || res.status === 500) &&
+        attempt < maxRetries
+      ) {
+        await this.delay(this.computeBackoffMs(attempt));
         attempt++;
         continue;
       }
@@ -955,8 +1215,48 @@ export class GmailApiService {
   private saveCachedMessages(messages: RawEmailMessage[]): void {
     try {
       localStorage.setItem(MESSAGES_CACHE_STORAGE_KEY, JSON.stringify(messages));
+      return;
     } catch {
-      // Ignore
+      // Full cache exceeded localStorage quota — fall back to stripping re-fetchable
+      // inline base64 image payloads first, then keeping the newest slice that fits.
+    }
+
+    const strippedImages = messages.map((msg) => {
+      if (!msg.inlineImages?.some((img) => img.attachmentId && img.dataUrl)) {
+        return msg;
+      }
+      return {
+        ...msg,
+        inlineImages: msg.inlineImages.map((img) =>
+          img.attachmentId ? { ...img, dataUrl: undefined } : img
+        ),
+      };
+    });
+
+    try {
+      localStorage.setItem(
+        MESSAGES_CACHE_STORAGE_KEY,
+        JSON.stringify(strippedImages)
+      );
+      return;
+    } catch {
+      // Still exceeds ~5MB browser quota; cache the most recent messages that fit
+    }
+
+    const sorted = [...strippedImages].sort(
+      (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+    );
+    let limit = Math.floor(sorted.length * 0.6);
+    while (limit >= 20) {
+      try {
+        localStorage.setItem(
+          MESSAGES_CACHE_STORAGE_KEY,
+          JSON.stringify(sorted.slice(0, limit))
+        );
+        return;
+      } catch {
+        limit = Math.floor(limit * 0.6);
+      }
     }
   }
 

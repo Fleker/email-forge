@@ -63,7 +63,11 @@
         @if (gmailService.isSyncing()) {
           @if (gmailService.syncProgress(); as prog) {
             {{
-              prog.messagesTotal > 0
+              prog.phase === 'listing'
+                ? 'Listing p.' + (prog.pagesFetched || 1) + '...'
+                : prog.phase === 'retrying'
+                ? 'Retrying (' + prog.messagesFetched + '/' + prog.messagesTotal + ')...'
+                : prog.messagesTotal > 0
                 ? 'Syncing ' + prog.messagesFetched + '/' + prog.messagesTotal + '...'
                 : 'Syncing...'
             }}
@@ -107,6 +111,34 @@
       }
     </div>
   </div>
+
+  <!-- Sync Warning / Error Banner -->
+  @if (gmailService.syncError(); as syncErr) {
+    <div class="sync-error-banner" role="alert">
+      <div class="sync-error-text">
+        <mat-icon>warning_amber</mat-icon>
+        <span>{{ syncErr }}</span>
+      </div>
+      <div class="sync-error-actions">
+        <button
+          type="button"
+          class="sync-retry-btn"
+          (click)="gmailService.syncAllAccounts()"
+          [disabled]="gmailService.isSyncing()"
+        >
+          Retry Sync
+        </button>
+        <button
+          type="button"
+          class="sync-dismiss-btn"
+          (click)="gmailService.syncError.set(null)"
+          aria-label="Dismiss sync warning"
+        >
+          <mat-icon>close</mat-icon>
+        </button>
+      </div>
+    </div>
+  }
 
   <!-- Global Floating 2FA / OTP Quick-Copy Strip -->
   @if (activeTwoFactorCodes().length > 0 && selectedCategoryId() !== 'two_factor') {
