@@ -5,6 +5,7 @@ import {
   GmailAccount,
   InlineImageRef,
   OAuthClientConfig,
+  OfflineEmailMutation,
   OutboundEmailRequest,
   RawEmailMessage,
   SentEmailRecord,
@@ -15,6 +16,7 @@ import { CategoryRegistryService } from './category-registry.service';
 const ACCOUNTS_STORAGE_KEY = 'mail_forge_accounts';
 const OAUTH_CONFIG_STORAGE_KEY = 'mail_forge_oauth_config';
 const MESSAGES_CACHE_STORAGE_KEY = 'mail_forge_messages_cache';
+const OFFLINE_QUEUE_STORAGE_KEY = 'mail_forge_offline_queue';
 
 const ACCOUNT_PALETTE = [
   '#2563eb',
@@ -35,6 +37,8 @@ export class GmailApiService {
   readonly accounts = signal<GmailAccount[]>(this.loadAccounts());
   readonly rawMessages = signal<RawEmailMessage[]>(this.loadCachedMessages());
   readonly sentMessages = signal<SentEmailRecord[]>([]);
+  readonly offlineQueue = signal<OfflineEmailMutation[]>(this.loadOfflineQueue());
+  readonly pendingOfflineActionsCount = computed(() => this.offlineQueue().length);
   readonly isSyncing = signal<boolean>(false);
   readonly syncProgress = signal<SyncProgress | null>(null);
   readonly lastSyncTime = signal<string | null>(null);
@@ -272,6 +276,11 @@ export class GmailApiService {
 
     const errors: string[] = [];
     try {
+      // Flush any offline-queued archives/stars/reads to Gmail before pulling fresh state
+      if (this.offlineQueue().length > 0) {
+        await this.flushOfflineQueue();
+      }
+
       // Sync accounts sequentially so multiple accounts sharing one GCP OAuth client
       // never pile up simultaneous bursts against Gmail's per-second rate limits.
       for (const acct of liveAccounts) {
@@ -681,23 +690,15 @@ export class GmailApiService {
 
     const account = this.accounts().find((a) => a.id === target.accountId);
     if (account && !account.isDemo) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        this.enqueueOfflineMutation(account.id, 'archive', [target.id]);
+        return;
+      }
       try {
-        const token = await this.ensureValidAccessToken(account);
-        await fetch(
-          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${target.id}/modify`,
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${token}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              removeLabelIds: ['INBOX', 'UNREAD'],
-            }),
-          }
-        );
+        await this.executeMutationOnGmail(account, 'archive', [target.id]);
       } catch (err) {
-        console.error('Failed to sync archive to Gmail API:', err);
+        console.error('Failed to sync archive to Gmail API; queuing for offline retry:', err);
+        this.enqueueOfflineMutation(account.id, 'archive', [target.id]);
       }
     }
   }
@@ -724,24 +725,15 @@ export class GmailApiService {
     for (const [accountId, ids] of byAccount.entries()) {
       const account = this.accounts().find((a) => a.id === accountId);
       if (account && !account.isDemo) {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          this.enqueueOfflineMutation(account.id, 'archiveBatch', ids);
+          continue;
+        }
         try {
-          const token = await this.ensureValidAccessToken(account);
-          await fetch(
-            'https://gmail.googleapis.com/gmail/v1/users/me/messages/batchModify',
-            {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${token}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({
-                ids,
-                removeLabelIds: ['INBOX', 'UNREAD'],
-              }),
-            }
-          );
+          await this.executeMutationOnGmail(account, 'archiveBatch', ids);
         } catch (err) {
-          console.error('Failed batchArchive on Gmail API:', err);
+          console.error('Failed batchArchive on Gmail API; queuing for offline retry:', err);
+          this.enqueueOfflineMutation(account.id, 'archiveBatch', ids);
         }
       }
     }
@@ -751,6 +743,7 @@ export class GmailApiService {
     const target = this.rawMessages().find((m) => m.id === emailId);
     if (!target) return;
     const nextStarred = !target.starred;
+    const mutationKind = nextStarred ? 'star' : 'unstar';
 
     const updated = this.rawMessages().map((m) =>
       m.id === emailId ? { ...m, starred: nextStarred } : m
@@ -760,25 +753,15 @@ export class GmailApiService {
 
     const account = this.accounts().find((a) => a.id === target.accountId);
     if (account && !account.isDemo) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        this.enqueueOfflineMutation(account.id, mutationKind, [target.id]);
+        return;
+      }
       try {
-        const token = await this.ensureValidAccessToken(account);
-        await fetch(
-          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${target.id}/modify`,
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${token}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(
-              nextStarred
-                ? { addLabelIds: ['STARRED'] }
-                : { removeLabelIds: ['STARRED'] }
-            ),
-          }
-        );
+        await this.executeMutationOnGmail(account, mutationKind, [target.id]);
       } catch (err) {
-        console.error('Failed to toggle star on Gmail API:', err);
+        console.error('Failed to toggle star on Gmail API; queuing for offline retry:', err);
+        this.enqueueOfflineMutation(account.id, mutationKind, [target.id]);
       }
     }
   }
@@ -795,22 +778,146 @@ export class GmailApiService {
 
     const account = this.accounts().find((a) => a.id === target.accountId);
     if (account && !account.isDemo) {
-      try {
-        const token = await this.ensureValidAccessToken(account);
-        await fetch(
-          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${target.id}/modify`,
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${token}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({ removeLabelIds: ['UNREAD'] }),
-          }
-        );
-      } catch (err) {
-        console.error('Failed to mark read on Gmail API:', err);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        this.enqueueOfflineMutation(account.id, 'markRead', [target.id]);
+        return;
       }
+      try {
+        await this.executeMutationOnGmail(account, 'markRead', [target.id]);
+      } catch (err) {
+        console.error('Failed to mark read on Gmail API; queuing for offline retry:', err);
+        this.enqueueOfflineMutation(account.id, 'markRead', [target.id]);
+      }
+    }
+  }
+
+  async flushOfflineQueue(): Promise<{ flushed: number; remaining: number }> {
+    const current = this.offlineQueue();
+    if (current.length === 0) {
+      return { flushed: 0, remaining: 0 };
+    }
+
+    let flushed = 0;
+    const remaining: OfflineEmailMutation[] = [];
+
+    for (const item of current) {
+      const account = this.accounts().find((a) => a.id === item.accountId);
+      if (!account || account.isDemo) {
+        continue;
+      }
+      try {
+        await this.executeMutationOnGmail(account, item.kind, item.emailIds);
+        flushed++;
+      } catch {
+        remaining.push(item);
+      }
+    }
+
+    this.offlineQueue.set(remaining);
+    this.saveOfflineQueue(remaining);
+    return { flushed, remaining: remaining.length };
+  }
+
+  private async executeMutationOnGmail(
+    account: GmailAccount,
+    kind: OfflineEmailMutation['kind'],
+    emailIds: string[]
+  ): Promise<void> {
+    if (kind === 'archiveBatch') {
+      const res = await this.authorizedFetchWithRetry(
+        'https://gmail.googleapis.com/gmail/v1/users/me/messages/batchModify',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ids: emailIds,
+            removeLabelIds: ['INBOX', 'UNREAD'],
+          }),
+        },
+        account
+      );
+      if (!res.ok) {
+        throw new Error(`Gmail batchModify failed (HTTP ${res.status})`);
+      }
+      return;
+    }
+
+    const msgId = emailIds[0];
+    if (!msgId) return;
+
+    const bodyPayload =
+      kind === 'archive'
+        ? { removeLabelIds: ['INBOX', 'UNREAD'] }
+        : kind === 'star'
+        ? { addLabelIds: ['STARRED'] }
+        : kind === 'unstar'
+        ? { removeLabelIds: ['STARRED'] }
+        : { removeLabelIds: ['UNREAD'] };
+
+    const res = await this.authorizedFetchWithRetry(
+      `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(msgId)}/modify`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bodyPayload),
+      },
+      account
+    );
+    if (!res.ok) {
+      throw new Error(`Gmail modify failed (HTTP ${res.status})`);
+    }
+  }
+
+  private enqueueOfflineMutation(
+    accountId: string,
+    kind: OfflineEmailMutation['kind'],
+    emailIds: string[]
+  ): void {
+    const mutation: OfflineEmailMutation = {
+      id: `mut_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      accountId,
+      kind,
+      emailIds,
+      queuedAt: new Date().toISOString(),
+    };
+    const updated = [...this.offlineQueue(), mutation];
+    this.offlineQueue.set(updated);
+    this.saveOfflineQueue(updated);
+    this.requestBackgroundSync();
+  }
+
+  private requestBackgroundSync(): void {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+      return;
+    }
+    navigator.serviceWorker.ready
+      .then((reg) => {
+        const syncMgr = (reg as ServiceWorkerRegistration & {
+          sync?: { register: (tag: string) => Promise<void> };
+        }).sync;
+        return syncMgr?.register('mail-forge-offline-queue');
+      })
+      .catch(() => {
+        // Background Sync not supported or permission unavailable
+      });
+  }
+
+  private loadOfflineQueue(): OfflineEmailMutation[] {
+    try {
+      const raw = localStorage.getItem(OFFLINE_QUEUE_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private saveOfflineQueue(queue: OfflineEmailMutation[]): void {
+    try {
+      localStorage.setItem(OFFLINE_QUEUE_STORAGE_KEY, JSON.stringify(queue));
+    } catch {
+      // Ignore storage error
     }
   }
 

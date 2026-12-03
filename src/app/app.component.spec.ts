@@ -1429,4 +1429,62 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     });
     expect(redRiderPromo.categoryId).toBe('promotions');
   });
+
+  it('should queue offline/failed Gmail mutations and flush them once reconnected', async () => {
+    const gmail = TestBed.inject(GmailApiService);
+    gmail.retryBaseDelayMs = 1;
+    gmail.accounts.set([
+      {
+        id: 'acct_offline',
+        email: 'offline@gmail.com',
+        label: 'Offline',
+        color: '#2563eb',
+        accessToken: 'tok-off',
+        expiresAt: Date.now() + 3600_000,
+        isDemo: false,
+      },
+    ]);
+    gmail.rawMessages.set([
+      {
+        id: 'off_m1',
+        threadId: 'th_off1',
+        accountId: 'acct_offline',
+        accountEmail: 'offline@gmail.com',
+        fromName: 'Alex',
+        fromEmail: 'alex@example.com',
+        toEmail: 'offline@gmail.com',
+        subject: 'Offline triage test',
+        snippet: 'Hello offline world',
+        bodyText: 'Hello offline world',
+        bodyHtml: '',
+        timestamp: '2026-12-03T12:00:00Z',
+        unread: true,
+        starred: false,
+        archived: false,
+        labels: ['INBOX', 'UNREAD'],
+        headers: {},
+      },
+    ]);
+
+    let isNetworkUp = false;
+    const replayedUrls: string[] = [];
+    spyOn(window, 'fetch').and.callFake(async (input: RequestInfo | URL) => {
+      if (!isNetworkUp) {
+        throw new TypeError('Failed to fetch');
+      }
+      replayedUrls.push(String(input));
+      return new Response(JSON.stringify({ id: 'off_m1' }), { status: 200 });
+    });
+
+    await gmail.archiveEmail('off_m1');
+    expect(gmail.rawMessages()[0].archived).toBeTrue();
+    expect(gmail.pendingOfflineActionsCount()).toBe(1);
+
+    // Network comes back online -> flush replays queued mutation
+    isNetworkUp = true;
+    const result = await gmail.flushOfflineQueue();
+    expect(result).toEqual({ flushed: 1, remaining: 0 });
+    expect(gmail.pendingOfflineActionsCount()).toBe(0);
+    expect(replayedUrls.some((u) => u.includes('/messages/off_m1/modify'))).toBeTrue();
+  });
 });

@@ -55,6 +55,14 @@ export interface SyncProgress {
   currentAccount?: string;
 }
 
+export interface OfflineEmailMutation {
+  id: string;
+  accountId: string;
+  kind: 'archive' | 'archiveBatch' | 'star' | 'unstar' | 'markRead';
+  emailIds: string[];
+  queuedAt: string;
+}
+
 export interface InlineImageRef {
   contentId: string;
   mimeType: string;
