@@ -1632,4 +1632,175 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     pwa.isOnline.set(true);
     pwa.updateAvailable.set(false);
   });
+
+  it('should bias non-newsletter categories like Events when an email matches multiple categories', () => {
+    const registry = TestBed.inject(CategoryRegistryService);
+
+    // 1. Newsletter platform (Bandcamp) sending an explicit live listening-party event invite
+    const bandcampEvent: RawEmailMessage = {
+      id: 'ev_bc_party',
+      threadId: 'th_ev_bc',
+      accountId: 'acct_personal',
+      accountEmail: 'nick.personal@gmail.com',
+      fromName: 'Bandcamp',
+      fromEmail: 'noreply@bandcamp.com',
+      toEmail: 'nick.personal@gmail.com',
+      subject: "You're invited: Synthwave Collective Listening Party — RSVP for Thu Dec 10 at 8:00 PM",
+      snippet: 'RSVP now and add to your calendar to join the live listening party.',
+      bodyText: 'Join us on Thu, Dec 10 at 8:00 PM EST. RSVP now or add to Google Calendar.',
+      bodyHtml: '',
+      timestamp: '2026-12-03T14:00:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD', 'CATEGORY_PROMOTIONS'],
+      headers: { 'list-unsubscribe': '<https://bandcamp.com/unsubscribe>' },
+    };
+    const bcMatches = registry.getMatchingCategories(bandcampEvent);
+    expect(bcMatches).toContain('events');
+    expect(bcMatches).toContain('newsletters');
+    const bcCategorized = registry.categorize(bandcampEvent);
+    expect(bcCategorized.categoryId).toBe('events');
+    expect(bcCategorized.eventMeta?.isVirtual).toBeTrue();
+
+    // 2. Eventbrite ticket email with "Order Confirmation #..." overlaps Orders + Events + Newsletters -> Events wins
+    const eventbriteTicket: RawEmailMessage = {
+      id: 'ev_eb_order',
+      threadId: 'th_ev_eb',
+      accountId: 'acct_personal',
+      accountEmail: 'nick.personal@gmail.com',
+      fromName: 'Eventbrite',
+      fromEmail: 'orders@order.eventbrite.com',
+      toEmail: 'nick.personal@gmail.com',
+      subject: 'Order Confirmation #99120481 — Your Tickets for NYC Angular Meetup',
+      snippet: 'Your tickets are ready for NYC Angular Meetup on Dec 14, 2026 at 6:30 PM.',
+      bodyText:
+        'Order #99120481\nYour tickets for NYC Angular Meetup\nDate: Dec 14, 2026 at 6:30 PM\nVenue: Civic Hall NYC\nhttps://www.eventbrite.com/e/nyc-angular-meetup',
+      bodyHtml: '',
+      timestamp: '2026-12-03T14:15:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: { 'list-unsubscribe': '<https://eventbrite.com/unsub>' },
+    };
+    const ebMatches = registry.getMatchingCategories(eventbriteTicket);
+    expect(ebMatches).toContain('orders');
+    expect(ebMatches).toContain('events');
+    const ebCategorized = registry.categorize(eventbriteTicket);
+    expect(ebCategorized.categoryId).toBe('events');
+    expect(ebCategorized.eventMeta?.rsvpStatus).toBe('Accepted');
+    expect(ebCategorized.eventMeta?.location).toBe('Civic Hall NYC');
+
+    // 3. Calendar invite referencing "Monthly Statement" overlaps Bills + Events -> Events wins
+    const billingMeeting: RawEmailMessage = {
+      id: 'ev_cal_bill',
+      threadId: 'th_ev_cal',
+      accountId: 'acct_dev',
+      accountEmail: 'fleker.dev@gmail.com',
+      fromName: 'Finance Team',
+      fromEmail: 'finance@company.com',
+      toEmail: 'fleker.dev@gmail.com',
+      subject: 'Invitation: Monthly Statement & Invoice Due Review @ Wed Dec 9, 2026 2pm - 3pm (EST)',
+      snippet: 'Reviewing monthly statement and upcoming payment timeline.',
+      bodyText: 'When: Wed Dec 9, 2026 2:00pm - 3:00pm EST\nWhere: https://meet.google.com/abc-defg-hij',
+      bodyHtml: '',
+      timestamp: '2026-12-03T14:20:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: { 'content-type': 'text/calendar; method=REQUEST' },
+    };
+    expect(registry.getMatchingCategories(billingMeeting)).toContain('bills');
+    expect(registry.categorize(billingMeeting).categoryId).toBe('events');
+
+    // 4. Luma (luma-mail.com) & Zoom webinar with List-Unsubscribe -> Events; Zoom invoice -> Bills
+    const lumaMail = registry.categorize({
+      id: 'ev_luma_mail',
+      threadId: 'th_ev_luma',
+      accountId: 'acct_dev',
+      accountEmail: 'fleker.dev@gmail.com',
+      fromName: 'Luma',
+      fromEmail: 'calendar@luma-mail.com',
+      toEmail: 'fleker.dev@gmail.com',
+      subject: "You're registered for Local-First AI Demo Night",
+      snippet: 'See you Thursday, Dec 11 at 6:30 PM.',
+      bodyText: 'Location: Betaworks NYC\nhttps://lu.ma/local-first-ai',
+      bodyHtml: '',
+      timestamp: '2026-12-03T14:30:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: { 'list-unsubscribe': '<https://lu.ma/unsub>' },
+    });
+    expect(lumaMail.categoryId).toBe('events');
+    expect(lumaMail.eventMeta?.rsvpStatus).toBe('Accepted');
+
+    const zoomInvoice = registry.categorize({
+      id: 'bill_zoom',
+      threadId: 'th_bill_zoom',
+      accountId: 'acct_commerce',
+      accountEmail: 'nick.shopping@gmail.com',
+      fromName: 'Zoom Billing',
+      fromEmail: 'billing@zoom.us',
+      toEmail: 'nick.shopping@gmail.com',
+      subject: 'Your Zoom invoice due — $15.99',
+      snippet: 'Invoice due on Dec 20, 2026. Amount due: $15.99.',
+      bodyText: 'Monthly subscription invoice due: $15.99. Due Date: Dec 20, 2026.',
+      bodyHtml: '',
+      timestamp: '2026-12-03T14:35:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {},
+    });
+    expect(zoomInvoice.categoryId).toBe('bills');
+
+    // 5. 2FA code from an event platform still stays in two_factor (security beats Events)
+    const eventbriteOtp = registry.categorize({
+      id: 'otp_eb',
+      threadId: 'th_otp_eb',
+      accountId: 'acct_personal',
+      accountEmail: 'nick.personal@gmail.com',
+      fromName: 'Eventbrite Security',
+      fromEmail: 'noreply@eventbrite.com',
+      toEmail: 'nick.personal@gmail.com',
+      subject: 'Your Eventbrite verification code is 582914',
+      snippet: 'Enter verification code 582914 to sign in.',
+      bodyText: 'Your one-time verification code is 582914.',
+      bodyHtml: '',
+      timestamp: '2026-12-03T14:40:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {},
+    });
+    expect(eventbriteOtp.categoryId).toBe('two_factor');
+
+    // 6. Google Docs comment notification with List-Unsubscribe -> Notifications (not Newsletters)
+    const docsComment = registry.categorize({
+      id: 'notif_gdocs',
+      threadId: 'th_notif_gdocs',
+      accountId: 'acct_dev',
+      accountEmail: 'fleker.dev@gmail.com',
+      fromName: 'Sam (Google Docs)',
+      fromEmail: 'comments-noreply@docs.google.com',
+      toEmail: 'fleker.dev@gmail.com',
+      subject: 'Sam mentioned you in "Q4 Roadmap"',
+      snippet: '@fleker can you review the PWA architecture section?',
+      bodyText: 'Sam mentioned you in a comment on Q4 Roadmap.',
+      bodyHtml: '',
+      timestamp: '2026-12-03T14:45:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: { 'list-unsubscribe': '<https://docs.google.com/unsub>' },
+    });
+    expect(docsComment.categoryId).toBe('notifications');
+  });
 });

@@ -23,6 +23,9 @@ import {
 
 const CUSTOM_CATEGORIES_STORAGE_KEY = 'mail_forge_custom_categories';
 
+// Broad catch-all categories that should yield to any matching specific/actionable category
+const BROAD_FALLBACK_CATEGORIES = new Set<CategoryId>(['newsletters', 'promotions']);
+
 @Injectable({
   providedIn: 'root',
 })
@@ -51,20 +54,67 @@ export class CategoryRegistryService {
     );
   });
 
+  getMatchingCategories(raw: RawEmailMessage): CategoryId[] {
+    return this.plugins()
+      .filter((plugin) => plugin.match(raw))
+      .map((plugin) => plugin.id);
+  }
+
   categorize(raw: RawEmailMessage): CategorizedEmail {
-    for (const plugin of this.plugins()) {
-      if (plugin.match(raw)) {
-        return {
-          raw,
-          categoryId: plugin.id,
-          ...plugin.enrich(raw),
-        };
-      }
+    const matched = this.plugins().filter((plugin) => plugin.match(raw));
+    if (matched.length === 0) {
+      return {
+        raw,
+        categoryId: 'inbox',
+      };
     }
+
+    const winner = this.resolveWinningPlugin(raw, matched);
     return {
       raw,
-      categoryId: 'inbox',
+      categoryId: winner.id,
+      ...winner.enrich(raw),
     };
+  }
+
+  private resolveWinningPlugin(
+    raw: RawEmailMessage,
+    matchedPlugins: CategoryPlugin[]
+  ): CategoryPlugin {
+    if (matchedPlugins.length === 1) {
+      return matchedPlugins[0];
+    }
+
+    // 1. Always bias specific/actionable non-newsletter categories over broad catch-alls
+    //    (e.g. Events, Orders, Bills, Tasks, Notifications, Fundraisers, Custom Rules beat Newsletters/Promotions)
+    const specificMatches = matchedPlugins.filter(
+      (p) => !BROAD_FALLBACK_CATEGORIES.has(p.id)
+    );
+    const candidates = specificMatches.length > 0 ? specificMatches : matchedPlugins;
+    if (candidates.length === 1) {
+      return candidates[0];
+    }
+
+    // 2. Time-sensitive 2FA verification codes always take top priority
+    const twoFactor = candidates.find((p) => p.id === 'two_factor');
+    if (twoFactor) {
+      return twoFactor;
+    }
+
+    // 3. Bias Events when an email is clearly a calendar invite or event/ticket reservation
+    //    that also happens to trigger order/bill/finance/task keywords (e.g. "Eventbrite Order #123"
+    //    or "Invitation: Monthly Statement Review")
+    const eventsPlugin = candidates.find((p) => p.id === 'events');
+    if (eventsPlugin) {
+      if (this.isCalendarInvite(raw)) {
+        return eventsPlugin;
+      }
+      if (this.isEventTicketOrVenueEmail(raw) && !this.hasPhysicalShipmentSignal(raw)) {
+        return eventsPlugin;
+      }
+    }
+
+    return candidates[0];
   }
 
   registerCustomCategory(rule: CustomCategoryRule): void {
@@ -867,45 +917,113 @@ export class CategoryRegistryService {
       label: 'Events & Invites',
       icon: 'event',
       badgeColor: '#7c3aed',
-      description: 'Calendar invitations, RSVPs, Luma/Eventbrite tickets, and meetings',
+      description: 'Calendar invitations, RSVPs, Luma/Eventbrite tickets, webinars, and reservations',
       priority: 80,
       viewTemplate: 'events_agenda',
       match: (email: RawEmailMessage) => {
-        const contentType = (email.headers['content-type'] || '').toLowerCase();
-        if (contentType.includes('text/calendar')) {
+        if (this.isCalendarInvite(email) || this.isEventTicketOrVenueEmail(email)) {
           return true;
         }
-        const subject = email.subject;
+
         const from = email.fromEmail.toLowerCase();
+        const combined = `${email.subject}\n${email.snippet}\n${email.bodyText}`;
+
+        const isWebinarPlatform =
+          from.includes('zoom.us') ||
+          from.includes('webex.com') ||
+          from.includes('gotowebinar.com') ||
+          from.includes('crowdcast.io') ||
+          from.includes('streamyard.com') ||
+          from.includes('demio.com') ||
+          from.includes('livestorm.co');
+        const isBillingNotice =
+          /\b(invoice|amount due|statement balance|receipt for your payment|payment due)\b/i.test(
+            combined
+          );
         if (
-          /^(invitation|updated invitation|canceled event|accepted|tentative):/i.test(subject) ||
-          from.includes('calendar-notification@google.com') ||
-          from.includes('lu.ma') ||
-          from.includes('eventbrite.com') ||
-          from.includes('meetup.com')
+          isWebinarPlatform &&
+          !isBillingNotice &&
+          /\b(webinar|meeting|invited|registered|join|starts|reminder|calendar|passcode)\b/i.test(
+            combined
+          )
         ) {
           return true;
         }
-        const combined = `${email.subject}\n${email.bodyText}`;
-        return /\b(rsvp|add to calendar|meet\.google\.com\/[a-z-]+)\b/i.test(combined) && /\bwhen\s*:/i.test(combined);
+
+        // Unambiguous event-invitation / RSVP / reminder subject lines (even from newsletter senders)
+        if (
+          /\b(you(?:'|’)re invited|you are invited|save the date|event invitation|event reminder|calendar invite|rsvp\s*(?:now|today|by|for|requested|confirmed|:)|webinar invitation|webinar reminder)\b/i.test(
+            email.subject
+          )
+        ) {
+          return true;
+        }
+
+        const hasDateOrTime =
+          /\b(?:when|date)\s*:/i.test(combined) ||
+          /\b(?:mon|tue|wed|thu|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday)[a-z.,]*\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z.]*\s+\d{1,2}\b/i.test(
+            combined
+          ) ||
+          /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z.]*\s+\d{1,2}(?:st|nd|rd|th)?(?:,\s*\d{4})?\s*(?:at|@|,|-)?\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/i.test(
+            combined
+          ) ||
+          /\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\s*(?:est|edt|cst|cdt|mst|mdt|pst|pdt|utc|gmt)?\b/i.test(
+            combined
+          );
+
+        const hasCalendarOrEventAction =
+          /\b(add to (?:your |google |apple |outlook )?calendar|download (?:\.ics|ics)|rsvp\s*(?:now|here|today|yes|no|for|:)|register (?:now|today|here|for free)|join (?:the )?(?:webinar|meeting|livestream|event)|doors open)\b/i.test(
+            combined
+          ) ||
+          /(?:meet\.google\.com\/[a-z-]+|zoom\.us\/[jw]\/\d+|teams\.microsoft\.com\/l\/meetup-join|lu\.ma\/[^\s"'<>]+|eventbrite\.com\/e\/[^\s"'<>]+|partiful\.com\/e\/[^\s"'<>]+)/i.test(
+            `${combined}\n${email.bodyHtml}`
+          );
+
+        const hasEventTopicInSubject =
+          /\b(webinar|workshop|meetup|town hall|live q&a|panel discussion|fireside chat|listening party|watch party|join us (?:for|on|at|live)|upcoming events?|events? (?:this week|this weekend|near you)|live event|in-person event|virtual event|concert|live show)\b/i.test(
+            email.subject
+          );
+
+        if (hasEventTopicInSubject && (hasDateOrTime || hasCalendarOrEventAction || /\b(rsvp|register|tickets?|venue|where\s*:)\b/i.test(combined))) {
+          return true;
+        }
+
+        return hasCalendarOrEventAction && hasDateOrTime;
       },
       enrich: (email: RawEmailMessage) => {
         const combined = `${email.subject}\n${email.bodyText}\n${email.snippet}`;
+        const combinedWithHtml = `${combined}\n${email.bodyHtml}`;
         const cleanedSubject = email.subject
-          .replace(/^(invitation|updated invitation|accepted|tentative):\s*/i, '')
-          .split('@')[0]
+          .replace(/^(invitation|updated invitation|cancell?ed event|accepted|tentative|declined):\s*/i, '')
+          .replace(
+            /\s*@\s*(?:mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d)[\s\S]*$/i,
+            ''
+          )
           .trim();
 
-        const subjectWhenMatch = email.subject.match(/@\s*([^()]+?)(?:\s*\([^)]+\))?$/);
-        const bodyWhenMatch = combined.match(/when\s*:\s*([^\n\r]+)/i);
-        const whereMatch = combined.match(/where\s*:\s*([^\n\r]+)/i);
-        const meetMatch = combined.match(/https?:\/\/(?:meet\.google\.com\/[a-z-]+|[^\s"'<>]*zoom\.us\/j\/[^\s"'<>]+|lu\.ma\/[^\s"'<>]+)/i);
+        const subjectWhenMatch = email.subject.match(
+          /@\s*((?:mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d)[^()]+?)(?:\s*\([^)]+\))?$/i
+        );
+        const bodyWhenMatch = combined.match(/(?:when|date)\s*:\s*([^\n\r]+)/i);
+        const inlineWhenMatch = combined.match(
+          /\b((?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z.,]*\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z.]*\s+\d{1,2}(?:st|nd|rd|th)?(?:,\s*\d{4})?(?:\s*(?:at|@|,)?\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)(?:\s*(?:est|edt|cst|cdt|mst|mdt|pst|pdt|utc|gmt))?)?)/i
+        );
+        const whereMatch = combined.match(/(?:where|location|venue)\s*:\s*([^\n\r]+)/i);
+        const meetMatch = combinedWithHtml.match(
+          /https?:\/\/(?:meet\.google\.com\/[a-z-]+|[^\s"'<>]*zoom\.us\/[jw]\/[^\s"'<>]+|teams\.microsoft\.com\/l\/meetup-join[^\s"'<>]+|lu\.ma\/[^\s"'<>]+|(?:www\.)?eventbrite\.com\/e\/[^\s"'<>]+|(?:www\.)?partiful\.com\/e\/[^\s"'<>]+|(?:www\.)?ticketmaster\.com\/[^\s"'<>]+|calendly\.com\/[^\s"'<>]+)/i
+        );
 
         const location = whereMatch
           ? whereMatch[1].trim()
           : meetMatch
           ? meetMatch[0]
           : 'Online / See Invite';
+
+        const isAccepted =
+          /^accepted:/i.test(email.subject) ||
+          /\b(you(?:'|’)re registered|registration confirmed|rsvp confirmed|your tickets? (?:are|for)|ticket confirmation|reservation confirmed)\b/i.test(
+            combined
+          );
 
         const eventMeta: EventMetadata = {
           eventTitle: cleanedSubject || email.subject,
@@ -914,14 +1032,23 @@ export class CategoryRegistryService {
             ? subjectWhenMatch[1].trim()
             : bodyWhenMatch
             ? bodyWhenMatch[1].trim()
+            : inlineWhenMatch
+            ? inlineWhenMatch[1].trim()
             : 'Upcoming',
           location,
           meetingUrl: meetMatch ? meetMatch[0] : undefined,
-          isVirtual: Boolean(meetMatch || /meet\.google|zoom\.us|virtual|online/i.test(location)),
-          rsvpStatus: /^accepted:/i.test(email.subject)
+          isVirtual: Boolean(
+            (meetMatch && /meet\.google|zoom\.us|teams\.microsoft/i.test(meetMatch[0])) ||
+              /\b(meet\.google|zoom\.us|teams\.microsoft|webinar|virtual|online|livestream|listening party)\b/i.test(
+                `${location} ${email.subject}`
+              )
+          ),
+          rsvpStatus: isAccepted
             ? 'Accepted'
             : /^tentative:/i.test(email.subject)
             ? 'Tentative'
+            : /^declined:/i.test(email.subject)
+            ? 'Declined'
             : 'Needs Action',
         };
         return { eventMeta };
@@ -943,18 +1070,32 @@ export class CategoryRegistryService {
           return true;
         }
         const from = email.fromEmail.toLowerCase();
+        const combined = `${email.subject} ${email.snippet}`;
         const hasGhHeader = Boolean(email.headers['x-github-sender'] || email.headers['x-gitlab-project']);
         const isDevSender =
           from.includes('notifications@github.com') ||
           from.includes('noreply@github.com') ||
           from.includes('gitlab.com') ||
+          from.includes('bitbucket.org') ||
           from.includes('sentry.io') ||
           from.includes('vercel.com') ||
           from.includes('circleci.com') ||
           from.includes('linear.app') ||
+          from.includes('pagerduty.com') ||
+          from.includes('datadoghq.com') ||
           from.includes('dependabot');
+        const isCollabAlertSender =
+          from.includes('comments-noreply@docs.google.com') ||
+          from.includes('drive-shares-dm-noreply@google.com') ||
+          from.includes('drive-shares-noreply@google.com') ||
+          from.includes('notifications@figma.com') ||
+          from.includes('notification@slack.com') ||
+          from.includes('notifications@discord.com');
+        const isNonPromoCollabAlert =
+          isCollabAlertSender &&
+          !/\b(% off|flash sale|special offer|newsletter|weekly digest)\b/i.test(combined);
         const hasRepoBracket = /^\[(?:Re:\s*)?[\w.-]+\/[\w.-]+\]/i.test(email.subject);
-        return hasGhHeader || isDevSender || hasRepoBracket;
+        return hasGhHeader || isDevSender || isNonPromoCollabAlert || hasRepoBracket;
       },
       enrich: (email: RawEmailMessage) => {
         if (this.isGoogleVoiceEmail(email)) {
@@ -1248,6 +1389,96 @@ export class CategoryRegistryService {
         return { promotionMeta };
       },
     };
+  }
+
+  private isCalendarInvite(email: RawEmailMessage): boolean {
+    const contentType = (email.headers['content-type'] || '').toLowerCase();
+    if (contentType.includes('text/calendar')) {
+      return true;
+    }
+    if (
+      /BEGIN:VCALENDAR/i.test(email.bodyText) ||
+      /BEGIN:VCALENDAR/i.test(email.bodyHtml)
+    ) {
+      return true;
+    }
+    const from = email.fromEmail.toLowerCase();
+    return (
+      /^(invitation|updated invitation|cancell?ed event|accepted|tentative|declined):/i.test(
+        email.subject
+      ) ||
+      from.includes('calendar-notification@google.com') ||
+      from.includes('calendar.google.com')
+    );
+  }
+
+  private isEventTicketOrVenueEmail(email: RawEmailMessage): boolean {
+    if (
+      /"@type"\s*:\s*"(Event|EventReservation|FoodEstablishmentReservation|MusicEvent|TheaterEvent|ScreeningEvent|SocialEvent|BusinessEvent)"/i.test(
+        email.bodyHtml
+      )
+    ) {
+      return true;
+    }
+    const from = email.fromEmail.toLowerCase();
+    const isEventPlatform =
+      from.includes('lu.ma') ||
+      from.includes('luma-mail.com') ||
+      from.includes('eventbrite.com') ||
+      from.includes('meetup.com') ||
+      from.includes('partiful.com') ||
+      from.includes('evite.com') ||
+      from.includes('paperlesspost.com') ||
+      from.includes('punchbowl.com') ||
+      from.includes('splashthat.com') ||
+      from.includes('hopin.com') ||
+      from.includes('bizzabo.com') ||
+      from.includes('cvent.com') ||
+      from.includes('eventzilla.net') ||
+      from.includes('humanitix.com') ||
+      from.includes('tito.io') ||
+      from.includes('pretix.eu') ||
+      from.includes('ticketmaster.com') ||
+      from.includes('livenation.com') ||
+      from.includes('axs.com') ||
+      from.includes('seatgeek.com') ||
+      from.includes('stubhub.com') ||
+      from.includes('dice.fm') ||
+      from.includes('feverup.com') ||
+      from.includes('fandango.com') ||
+      from.includes('amctheatres.com') ||
+      from.includes('regmovies.com') ||
+      from.includes('atomtickets.com') ||
+      from.includes('vividseats.com') ||
+      from.includes('bandsintown.com') ||
+      from.includes('songkick.com') ||
+      from.includes('calendly.com') ||
+      from.includes('cal.com') ||
+      from.includes('savvycal.com') ||
+      from.includes('doodle.com') ||
+      from.includes('resy.com') ||
+      from.includes('opentable.com') ||
+      from.includes('exploretock.com');
+
+    if (isEventPlatform) {
+      return true;
+    }
+
+    return /\b(your tickets? (?:are|for)|ticket confirmation|e-?tickets? for|event registration|you(?:'|’)re registered for|registration confirmed|rsvp confirmed|reservation confirmed|your reservation at)\b/i.test(
+      email.subject
+    );
+  }
+
+  private hasPhysicalShipmentSignal(email: RawEmailMessage): boolean {
+    const from = email.fromEmail.toLowerCase();
+    const combined = `${email.subject} ${email.snippet} ${email.bodyText}`;
+    return (
+      from.includes('informeddelivery.usps.com') ||
+      /\b(1Z[A-Z0-9]{16}|TBA\d{10,15}|9[2-5]\d{18,20})\b/.test(combined) ||
+      /\b(has shipped|out for delivery|ready for pickup|ready for drive up|tracking number|package from|shipment tracking)\b/i.test(
+        combined
+      )
+    );
   }
 
   private isKnownNewsletterPlatform(email: RawEmailMessage): boolean {
