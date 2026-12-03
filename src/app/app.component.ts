@@ -1,4 +1,15 @@
-import { Component, computed, inject, OnInit, signal } from '@angular/core';
+import {
+  Component,
+  computed,
+  effect,
+  ElementRef,
+  HostListener,
+  inject,
+  OnDestroy,
+  OnInit,
+  signal,
+  ViewChild,
+} from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MatToolbarModule } from '@angular/material/toolbar';
@@ -25,6 +36,7 @@ import {
 } from './models/mail.model';
 import { CategoryRegistryService } from './services/category-registry.service';
 import { GmailApiService } from './services/gmail-api.service';
+import { PwaLaunchIntent, PwaService } from './services/pwa.service';
 import { EmailHtmlViewerComponent } from './components/email-html-viewer/email-html-viewer.component';
 
 export interface NotificationRepoGroup {
@@ -56,10 +68,14 @@ export interface NotificationRepoGroup {
   templateUrl: './app.component.html',
   styleUrl: './app.component.scss',
 })
-export class AppComponent implements OnInit {
+export class AppComponent implements OnInit, OnDestroy {
   readonly gmailService = inject(GmailApiService);
   readonly categoryRegistry = inject(CategoryRegistryService);
+  readonly pwaService = inject(PwaService);
   private readonly snackBar = inject(MatSnackBar);
+
+  @ViewChild('searchInput') searchInputRef?: ElementRef<HTMLInputElement>;
+  private autoSyncIntervalId: ReturnType<typeof setInterval> | null = null;
 
   // Navigation & filter state
   readonly selectedAccountId = signal<string>('all');
@@ -72,6 +88,7 @@ export class AppComponent implements OnInit {
   readonly showOAuthModal = signal<boolean>(false);
   readonly showAddCategoryModal = signal<boolean>(false);
   readonly showComposeModal = signal<boolean>(false);
+  readonly showPwaModal = signal<boolean>(false);
   readonly composeMode = signal<ComposeMode>('new');
   readonly forwardingEmail = signal<CategorizedEmail | null>(null);
 
@@ -322,20 +339,253 @@ export class AppComponent implements OnInit {
     };
   });
 
+  // Total unread count across all accounts (synced to OS app icon badge)
+  readonly totalUnreadCount = computed<number>(() => {
+    return this.gmailService
+      .categorizedEmails()
+      .filter((item) => item.raw.unread).length;
+  });
+
+  // Compact status dot indicator for the PWA toolbar button
+  readonly pwaAlertIndicator = computed<'offline' | 'update' | 'queued' | null>(() => {
+    if (!this.pwaService.isOnline()) return 'offline';
+    if (this.pwaService.updateAvailable()) return 'update';
+    if (this.gmailService.pendingOfflineActionsCount() > 0) return 'queued';
+    return null;
+  });
+
+  constructor() {
+    effect(() => {
+      void this.pwaService.updateAppBadge(this.totalUnreadCount());
+    });
+
+    effect(() => {
+      const enabled = this.pwaService.autoSyncEnabled();
+      this.stopAutoSyncTimer();
+      if (enabled && typeof window !== 'undefined' && !('__karma__' in window)) {
+        this.autoSyncIntervalId = setInterval(() => {
+          const hasLiveAccount = this.accounts().some((a) => !a.isDemo);
+          if (
+            hasLiveAccount &&
+            this.pwaService.isOnline() &&
+            document.visibilityState === 'visible' &&
+            !this.gmailService.isSyncing()
+          ) {
+            void this.syncAllAccountsWithNotifications();
+          }
+        }, 5 * 60 * 1000);
+      }
+    });
+  }
+
   async ngOnInit(): Promise<void> {
     const cfg = this.gmailService.oauthConfig();
     this.oauthClientId.set(cfg.clientId);
     this.oauthClientSecret.set(cfg.clientSecret);
     this.oauthRedirectUri.set(cfg.redirectUri);
 
+    this.pwaService.init({
+      onNavigateCategory: (categoryId) => this.selectCategory(categoryId),
+      onOnlineReconnect: () => {
+        void this.handleOnlineReconnect();
+      },
+      onPeriodicSync: () => {
+        void this.syncAllAccountsWithNotifications();
+      },
+    });
+
+    let handledOAuth = false;
     try {
       const connected = await this.gmailService.handleOAuthCallbackIfPresent();
       if (connected) {
+        handledOAuth = true;
         this.notify(`Connected Gmail account ${connected.email}`);
       }
     } catch (err: unknown) {
+      handledOAuth = true;
       const msg = err instanceof Error ? err.message : String(err);
       this.notify(`OAuth callback error: ${msg}`);
+    }
+
+    if (!handledOAuth) {
+      const intent = this.pwaService.consumeLaunchIntent();
+      if (intent) {
+        this.applyLaunchIntent(intent);
+      }
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.stopAutoSyncTimer();
+  }
+
+  @HostListener('window:keydown', ['$event'])
+  onGlobalKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape') {
+      if (this.showPwaModal()) {
+        this.closePwaModal();
+        return;
+      }
+      if (this.showComposeModal() || this.forwardingEmail()) {
+        this.closeForwardModal();
+        return;
+      }
+      if (this.showAddCategoryModal()) {
+        this.closeAddCategoryModal();
+        return;
+      }
+      if (this.showOAuthModal()) {
+        this.closeOAuthModal();
+        return;
+      }
+      return;
+    }
+
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+    const target = event.target as HTMLElement | null;
+    const tag = target?.tagName?.toUpperCase();
+    if (
+      tag === 'INPUT' ||
+      tag === 'TEXTAREA' ||
+      tag === 'SELECT' ||
+      target?.isContentEditable
+    ) {
+      return;
+    }
+
+    if (
+      this.showComposeModal() ||
+      this.forwardingEmail() ||
+      this.showAddCategoryModal() ||
+      this.showOAuthModal() ||
+      this.showPwaModal()
+    ) {
+      return;
+    }
+
+    if (event.key === '/') {
+      event.preventDefault();
+      this.searchInputRef?.nativeElement.focus();
+    } else if (event.key.toLowerCase() === 'c') {
+      event.preventDefault();
+      this.openNewEmailModal();
+    } else if (event.key.toLowerCase() === 'r') {
+      event.preventDefault();
+      if (!this.gmailService.isSyncing()) {
+        void this.syncAllAccountsWithNotifications();
+      }
+    }
+  }
+
+  applyLaunchIntent(intent: PwaLaunchIntent): void {
+    if (intent.type === 'compose') {
+      this.openComposeWithPrefill(intent);
+      return;
+    }
+    if (
+      intent.categoryId === 'all' ||
+      intent.categoryId === 'inbox' ||
+      this.categoryRegistry.getPlugin(intent.categoryId)
+    ) {
+      this.selectCategory(intent.categoryId);
+    }
+  }
+
+  async syncAllAccountsWithNotifications(): Promise<void> {
+    const beforeIds = new Set(
+      this.gmailService.categorizedEmails().map((item) => item.raw.id)
+    );
+    await this.gmailService.syncAllAccounts();
+    const newArrivals = this.gmailService
+      .categorizedEmails()
+      .filter((item) => item.raw.unread && !beforeIds.has(item.raw.id));
+    if (newArrivals.length > 0) {
+      await this.pwaService.notifyNewArrivals(newArrivals);
+    }
+  }
+
+  async handleOnlineReconnect(): Promise<void> {
+    const result = await this.gmailService.flushOfflineQueue();
+    if (result.flushed > 0) {
+      this.notify(
+        `Synced ${result.flushed} offline action${result.flushed === 1 ? '' : 's'} to Gmail`
+      );
+    }
+  }
+
+  // PWA & App Features Modal methods
+  openPwaModal(): void {
+    this.showPwaModal.set(true);
+  }
+
+  closePwaModal(): void {
+    this.showPwaModal.set(false);
+  }
+
+  async installPwaApp(): Promise<void> {
+    const outcome = await this.pwaService.promptInstall();
+    if (outcome === 'accepted') {
+      this.notify('Mail Forge installed as an app!');
+    } else if (outcome === 'dismissed') {
+      this.notify('App installation dismissed.');
+    } else {
+      this.notify('Use your browser install icon or menu to install Mail Forge.');
+    }
+  }
+
+  async toggleDesktopNotifications(): Promise<void> {
+    const res = await this.pwaService.toggleNotifications();
+    this.notify(res.message);
+  }
+
+  async testDesktopNotification(): Promise<void> {
+    const ok = await this.pwaService.sendTestNotification();
+    this.notify(
+      ok
+        ? 'Sent a test desktop notification.'
+        : 'Enable desktop notifications first to send a test.'
+    );
+  }
+
+  registerMailtoProtocol(): void {
+    const res = this.pwaService.registerMailtoHandler();
+    this.notify(res.message);
+  }
+
+  toggleAutoSync(enabled: boolean): void {
+    this.pwaService.setAutoSyncEnabled(enabled);
+    this.notify(
+      enabled
+        ? 'Background auto-sync enabled (every 5 minutes).'
+        : 'Background auto-sync paused.'
+    );
+  }
+
+  async flushOfflineNow(): Promise<void> {
+    const res = await this.gmailService.flushOfflineQueue();
+    if (res.flushed > 0) {
+      this.notify(
+        `Synced ${res.flushed} queued action${res.flushed === 1 ? '' : 's'} to Gmail`
+      );
+    } else if (res.remaining > 0) {
+      this.notify(
+        `${res.remaining} action${res.remaining === 1 ? '' : 's'} still waiting for network`
+      );
+    } else {
+      this.notify('Offline sync queue is empty.');
+    }
+  }
+
+  async shareEmail(email: CategorizedEmail, event?: Event): Promise<void> {
+    event?.stopPropagation();
+    await this.pwaService.shareEmailNative(email);
+  }
+
+  private stopAutoSyncTimer(): void {
+    if (this.autoSyncIntervalId !== null) {
+      clearInterval(this.autoSyncIntervalId);
+      this.autoSyncIntervalId = null;
     }
   }
 
@@ -541,6 +791,15 @@ export class AppComponent implements OnInit {
   }
 
   openNewEmailModal(): void {
+    this.openComposeWithPrefill({});
+  }
+
+  private openComposeWithPrefill(prefill: {
+    to?: string;
+    cc?: string;
+    subject?: string;
+    body?: string;
+  }): void {
     const activeAcct = this.selectedAccountId();
     const defaultFrom =
       activeAcct !== 'all'
@@ -549,10 +808,10 @@ export class AppComponent implements OnInit {
     this.composeMode.set('new');
     this.forwardingEmail.set(null);
     this.composeFromAccountId.set(defaultFrom);
-    this.forwardTo.set('');
-    this.composeCc.set('');
-    this.composeSubject.set('');
-    this.forwardNote.set('');
+    this.forwardTo.set(prefill.to || '');
+    this.composeCc.set(prefill.cc || '');
+    this.composeSubject.set(prefill.subject || '');
+    this.forwardNote.set(prefill.body || '');
     this.forwardArchiveAfter.set(false);
     this.showComposeModal.set(true);
   }

@@ -1,4 +1,4 @@
-<div class="app-shell">
+<div class="app-shell" [class.wco-active]="pwaService.isWindowControlsOverlayVisible()">
   <!-- Top Material Toolbar -->
   <mat-toolbar class="top-toolbar">
     <div class="brand-group">
@@ -19,6 +19,7 @@
     <div class="search-box">
       <mat-icon class="search-icon">search</mat-icon>
       <input
+        #searchInput
         type="text"
         placeholder="Search mail, tracking #, repo, biller, promo code..."
         [ngModel]="searchQuery()"
@@ -34,11 +35,46 @@
         >
           <mat-icon>close</mat-icon>
         </button>
+      } @else {
+        <kbd class="search-kbd" aria-hidden="true">/</kbd>
       }
     </div>
 
-    <!-- Global Sync & Accounts Actions -->
+    <!-- Global Sync, PWA & Accounts Actions -->
     <div class="toolbar-actions">
+      @if (pwaService.canInstall()) {
+        <button
+          mat-stroked-button
+          class="pwa-install-btn"
+          (click)="installPwaApp()"
+          matTooltip="Install Mail Forge as a standalone desktop/mobile app"
+        >
+          <mat-icon>install_desktop</mat-icon>
+          Install App
+        </button>
+      }
+
+      <button
+        mat-icon-button
+        class="pwa-hub-btn"
+        (click)="openPwaModal()"
+        [matTooltip]="
+          !pwaService.isOnline()
+            ? 'Offline mode — click to view App & PWA settings'
+            : pwaService.updateAvailable()
+            ? 'App update ready — click to view App & PWA settings'
+            : gmailService.pendingOfflineActionsCount() > 0
+            ? gmailService.pendingOfflineActionsCount() + ' queued offline action(s)'
+            : 'App & PWA Features (Install, Offline, Notifications, Shortcuts)'
+        "
+        aria-label="App and PWA Features"
+      >
+        <mat-icon>{{ pwaService.isOnline() ? 'offline_bolt' : 'cloud_off' }}</mat-icon>
+        @if (pwaAlertIndicator(); as indicator) {
+          <span class="pwa-status-dot" [attr.data-state]="indicator"></span>
+        }
+      </button>
+
       <button
         mat-stroked-button
         class="add-account-btn"
@@ -51,12 +87,12 @@
       <button
         mat-flat-button
         color="primary"
-        (click)="gmailService.syncAllAccounts()"
+        (click)="syncAllAccountsWithNotifications()"
         [disabled]="gmailService.isSyncing()"
         [matTooltip]="
           gmailService.syncError()
             ? 'Sync error: ' + gmailService.syncError()
-            : 'Paginate and fetch all unread inbox emails across all connected accounts'
+            : 'Paginate and fetch all unread inbox emails across all connected accounts (Shortcut: r)'
         "
       >
         <mat-icon>sync</mat-icon>
@@ -112,6 +148,59 @@
     </div>
   </div>
 
+  <!-- PWA Offline / Queued Actions Banner -->
+  @if (!pwaService.isOnline() || gmailService.pendingOfflineActionsCount() > 0) {
+    <div class="pwa-banner pwa-banner-offline" role="status">
+      <div class="pwa-banner-text">
+        <mat-icon>{{ pwaService.isOnline() ? 'cloud_upload' : 'cloud_off' }}</mat-icon>
+        @if (!pwaService.isOnline()) {
+          <span>
+            Offline mode — viewing cached mail.
+            @if (gmailService.pendingOfflineActionsCount() > 0) {
+              <strong>{{ gmailService.pendingOfflineActionsCount() }}</strong> action(s) queued to sync on reconnect.
+            } @else {
+              Archive, star, and read actions will queue automatically until you reconnect.
+            }
+          </span>
+        } @else {
+          <span>
+            <strong>{{ gmailService.pendingOfflineActionsCount() }}</strong> offline action(s) waiting to sync with Gmail.
+          </span>
+        }
+      </div>
+      @if (pwaService.isOnline() && gmailService.pendingOfflineActionsCount() > 0) {
+        <div class="pwa-banner-actions">
+          <button
+            type="button"
+            class="pwa-banner-btn"
+            (click)="flushOfflineNow()"
+          >
+            Sync Queue Now
+          </button>
+        </div>
+      }
+    </div>
+  }
+
+  <!-- PWA App Update Ready Banner -->
+  @if (pwaService.updateAvailable()) {
+    <div class="pwa-banner pwa-banner-update" role="status">
+      <div class="pwa-banner-text">
+        <mat-icon>system_update</mat-icon>
+        <span>A new version of Mail Forge is cached and ready to launch.</span>
+      </div>
+      <div class="pwa-banner-actions">
+        <button
+          type="button"
+          class="pwa-banner-btn"
+          (click)="pwaService.applyUpdate()"
+        >
+          Reload to Update
+        </button>
+      </div>
+    </div>
+  }
+
   <!-- Sync Warning / Error Banner -->
   @if (gmailService.syncError(); as syncErr) {
     <div class="sync-error-banner" role="alert">
@@ -123,7 +212,7 @@
         <button
           type="button"
           class="sync-retry-btn"
-          (click)="gmailService.syncAllAccounts()"
+          (click)="syncAllAccountsWithNotifications()"
           [disabled]="gmailService.isSyncing()"
         >
           Retry Sync
@@ -750,6 +839,16 @@
                         <mat-icon>forward_to_inbox</mat-icon>
                         Forward
                       </button>
+                      @if (pwaService.supportsNativeShare) {
+                        <button
+                          mat-stroked-button
+                          (click)="shareEmail(activeNl, $event)"
+                          matTooltip="Share via OS share sheet"
+                        >
+                          <mat-icon>share</mat-icon>
+                          Share
+                        </button>
+                      }
                       <button
                         mat-stroked-button
                         (click)="copyEmailJson(activeNl, $event)"
@@ -2008,6 +2107,16 @@
                       </div>
 
                       <div class="stream-actions">
+                        @if (pwaService.supportsNativeShare) {
+                          <button
+                            mat-stroked-button
+                            (click)="shareEmail(item, $event)"
+                            matTooltip="Share via OS share sheet"
+                          >
+                            <mat-icon>share</mat-icon>
+                            Share
+                          </button>
+                        }
                         <button
                           mat-stroked-button
                           (click)="copyEmailJson(item, $event)"
@@ -2393,6 +2502,252 @@
           >
             <mat-icon>add_link</mat-icon>
             Authorize & Add Gmail Account
+          </button>
+        </div>
+      </mat-card>
+    </div>
+  }
+
+  <!-- =============================================================== -->
+  <!-- MODAL 4: PWA & DESKTOP APP FEATURES                             -->
+  <!-- =============================================================== -->
+  @if (showPwaModal()) {
+    <div class="modal-backdrop" (click)="closePwaModal()">
+      <mat-card
+        class="modal-dialog wide-modal pwa-modal-dialog"
+        (click)="$event.stopPropagation()"
+      >
+        <div class="modal-header">
+          <h3>
+            <mat-icon style="color: #2563eb">offline_bolt</mat-icon>
+            App & PWA Features
+          </h3>
+          <button
+            mat-icon-button
+            (click)="closePwaModal()"
+            aria-label="Close App and PWA modal"
+          >
+            <mat-icon>close</mat-icon>
+          </button>
+        </div>
+
+        <p class="modal-subtitle">
+          Run Mail Forge like a native desktop or mobile app with offline triage, OS badging,
+          desktop 2FA alerts, default <code>mailto:</code> links, and share sheet support.
+        </p>
+
+        <div class="pwa-feature-list">
+          <!-- 1. Standalone Install -->
+          <div class="pwa-feature-row">
+            <div class="pwa-feature-info">
+              <div class="pwa-feature-title">
+                <mat-icon>install_desktop</mat-icon>
+                Standalone App Mode
+              </div>
+              <div class="pwa-feature-desc">
+                Pin to your dock/taskbar with Window Controls Overlay, quick-jump shortcuts
+                (Compose, 2FA, Orders, Tasks), and Web Share Target support.
+              </div>
+            </div>
+            <div class="pwa-feature-controls">
+              @if (pwaService.isInstalled()) {
+                <span class="pwa-pill" data-tone="ok">Installed</span>
+              } @else if (pwaService.canInstall()) {
+                <button
+                  mat-flat-button
+                  color="primary"
+                  (click)="installPwaApp()"
+                >
+                  <mat-icon>download</mat-icon>
+                  Install App
+                </button>
+              } @else {
+                <span class="pwa-pill" data-tone="muted">Use browser Install icon</span>
+              }
+            </div>
+          </div>
+
+          <!-- 2. Desktop Notifications -->
+          <div class="pwa-feature-row">
+            <div class="pwa-feature-info">
+              <div class="pwa-feature-title">
+                <mat-icon>notifications_active</mat-icon>
+                Desktop Alerts (2FA & Urgent Tasks)
+              </div>
+              <div class="pwa-feature-desc">
+                Pop an OS notification when a new 2FA code, urgent task, or direct message
+                arrives during sync. Clicking jumps straight to that category.
+              </div>
+            </div>
+            <div class="pwa-feature-controls">
+              @if (pwaService.notificationsEnabled()) {
+                <button
+                  mat-stroked-button
+                  (click)="testDesktopNotification()"
+                >
+                  Test
+                </button>
+              }
+              <button
+                mat-stroked-button
+                (click)="toggleDesktopNotifications()"
+                [disabled]="!pwaService.supportsNotifications"
+              >
+                {{ pwaService.notificationsEnabled() ? 'Pause Alerts' : 'Enable Alerts' }}
+              </button>
+            </div>
+          </div>
+
+          <!-- 3. Offline Shell & Action Queue -->
+          <div class="pwa-feature-row">
+            <div class="pwa-feature-info">
+              <div class="pwa-feature-title">
+                <mat-icon>{{ pwaService.isOnline() ? 'cloud_done' : 'cloud_off' }}</mat-icon>
+                Offline Shell & Action Queue
+              </div>
+              <div class="pwa-feature-desc">
+                App shell caches locally via Service Worker. Archive, Star, and Read mutations
+                made offline queue automatically and replay via Background Sync.
+              </div>
+            </div>
+            <div class="pwa-feature-controls">
+              <span
+                class="pwa-pill"
+                [attr.data-tone]="pwaService.isOnline() ? 'ok' : 'warn'"
+              >
+                {{ pwaService.isOnline() ? 'Online' : 'Offline' }}
+              </span>
+              <span
+                class="pwa-pill"
+                [attr.data-tone]="pwaService.serviceWorkerActive() ? 'info' : 'muted'"
+              >
+                {{ pwaService.serviceWorkerActive() ? 'SW Active' : 'SW Ready' }}
+              </span>
+              @if (gmailService.pendingOfflineActionsCount() > 0) {
+                <button
+                  mat-stroked-button
+                  (click)="flushOfflineNow()"
+                  [disabled]="!pwaService.isOnline()"
+                >
+                  Sync ({{ gmailService.pendingOfflineActionsCount() }})
+                </button>
+              }
+            </div>
+          </div>
+
+          <!-- 4. OS App Icon Badge -->
+          <div class="pwa-feature-row">
+            <div class="pwa-feature-info">
+              <div class="pwa-feature-title">
+                <mat-icon>mark_email_unread</mat-icon>
+                OS App Icon Unread Badge
+              </div>
+              <div class="pwa-feature-desc">
+                Automatically keeps your dock, taskbar, or home screen icon badge synchronized
+                with total unread messages across all connected accounts.
+              </div>
+            </div>
+            <div class="pwa-feature-controls">
+              @if (pwaService.supportsBadging) {
+                <span class="pwa-pill mono" data-tone="info">
+                  {{ pwaService.lastBadgeCount() }} unread synced
+                </span>
+              } @else {
+                <span class="pwa-pill" data-tone="muted">
+                  {{ totalUnreadCount() }} unread (badge API unsupported)
+                </span>
+              }
+            </div>
+          </div>
+
+          <!-- 5. Background Auto-Sync -->
+          <div class="pwa-feature-row">
+            <div class="pwa-feature-info">
+              <div class="pwa-feature-title">
+                <mat-icon>autorenew</mat-icon>
+                Auto-Sync (Every 5 Minutes)
+              </div>
+              <div class="pwa-feature-desc">
+                Periodically polls connected Gmail accounts while the app is open and requests
+                Periodic Background Sync when installed.
+              </div>
+            </div>
+            <div class="pwa-feature-controls">
+              <label class="pwa-toggle-label">
+                <input
+                  type="checkbox"
+                  [ngModel]="pwaService.autoSyncEnabled()"
+                  (ngModelChange)="toggleAutoSync($event)"
+                />
+                <span>{{ pwaService.autoSyncEnabled() ? 'Enabled' : 'Off' }}</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- 6. mailto: Protocol Handler -->
+          <div class="pwa-feature-row">
+            <div class="pwa-feature-info">
+              <div class="pwa-feature-title">
+                <mat-icon>alternate_email</mat-icon>
+                Default <code>mailto:</code> Link Handler
+              </div>
+              <div class="pwa-feature-desc">
+                Open <code>mailto:</code> links from any webpage directly in Mail Forge's
+                multi-account composer with recipient, Cc, subject, and body pre-filled.
+              </div>
+            </div>
+            <div class="pwa-feature-controls">
+              @if (pwaService.mailtoRegistered()) {
+                <span class="pwa-pill" data-tone="ok">Requested</span>
+              }
+              <button
+                mat-stroked-button
+                (click)="registerMailtoProtocol()"
+                [disabled]="!pwaService.supportsProtocolHandler"
+              >
+                Register mailto:
+              </button>
+            </div>
+          </div>
+
+          <!-- 7. App Update (only when waiting SW exists) -->
+          @if (pwaService.updateAvailable()) {
+            <div class="pwa-feature-row pwa-feature-highlight">
+              <div class="pwa-feature-info">
+                <div class="pwa-feature-title">
+                  <mat-icon>system_update</mat-icon>
+                  New App Version Ready
+                </div>
+                <div class="pwa-feature-desc">
+                  A freshly built version of Mail Forge has been downloaded in the background.
+                </div>
+              </div>
+              <div class="pwa-feature-controls">
+                <button
+                  mat-flat-button
+                  color="primary"
+                  (click)="pwaService.applyUpdate()"
+                >
+                  Reload to Update
+                </button>
+              </div>
+            </div>
+          }
+        </div>
+
+        <div class="pwa-shortcuts-strip" aria-label="Keyboard Shortcuts">
+          <span class="pwa-shortcuts-title">Keyboard Shortcuts</span>
+          <div class="pwa-shortcuts-grid">
+            <span class="pwa-shortcut-item"><kbd>/</kbd> Search</span>
+            <span class="pwa-shortcut-item"><kbd>c</kbd> Compose</span>
+            <span class="pwa-shortcut-item"><kbd>r</kbd> Sync Mail</span>
+            <span class="pwa-shortcut-item"><kbd>Esc</kbd> Close Modal</span>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button mat-flat-button color="primary" (click)="closePwaModal()">
+            Done
           </button>
         </div>
       </mat-card>

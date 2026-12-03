@@ -1557,4 +1557,79 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     expect(pwa.autoSyncEnabled()).toBeTrue();
     expect(JSON.parse(localStorage.getItem('mail_forge_pwa_prefs') || '{}').autoSyncEnabled).toBeTrue();
   });
+
+  it('should apply mailto and category shortcut launch intents in AppComponent', () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+
+    app.applyLaunchIntent({
+      type: 'compose',
+      to: 'team@mailforge.dev',
+      cc: 'ops@mailforge.dev',
+      subject: 'PWA Mailto Test',
+      body: 'Launched via protocol handler',
+    });
+
+    expect(app.showComposeModal()).toBeTrue();
+    expect(app.forwardTo()).toBe('team@mailforge.dev');
+    expect(app.composeCc()).toBe('ops@mailforge.dev');
+    expect(app.composeSubject()).toBe('PWA Mailto Test');
+    expect(app.forwardNote()).toBe('Launched via protocol handler');
+
+    app.closeForwardModal();
+    app.applyLaunchIntent({ type: 'category', categoryId: 'orders' });
+    expect(app.selectedCategoryId()).toBe('orders');
+    expect(app.activeViewTemplate()).toBe('orders_tracker');
+  });
+
+  it('should handle global keyboard shortcuts and ignore them inside text inputs', () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+
+    // Typing 'c' inside search input must NOT open compose modal
+    const inputEl = fixture.nativeElement.querySelector(
+      'input[aria-label="Search emails"]'
+    ) as HTMLInputElement;
+    inputEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true }));
+    expect(app.showComposeModal()).toBeFalse();
+
+    // Pressing 'c' on window opens compose modal, 'Escape' closes it
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c' }));
+    expect(app.showComposeModal()).toBeTrue();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(app.showComposeModal()).toBeFalse();
+
+    // Opening PWA modal and closing with Escape
+    app.openPwaModal();
+    expect(app.showPwaModal()).toBeTrue();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(app.showPwaModal()).toBeFalse();
+  });
+
+  it('should render PWA offline/update banners, PWA modal, and sync unread count to app badge', () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    const app = fixture.componentInstance;
+    const pwa = TestBed.inject(PwaService);
+    fixture.detectChanges();
+
+    expect(pwa.lastBadgeCount()).toBe(app.totalUnreadCount());
+
+    pwa.isOnline.set(false);
+    pwa.updateAvailable.set(true);
+    app.openPwaModal();
+    fixture.detectChanges();
+
+    const hostText = (fixture.nativeElement as HTMLElement).textContent || '';
+    expect(hostText).toContain('Offline mode');
+    expect(hostText).toContain('Reload to Update');
+    expect(hostText).toContain('App & PWA Features');
+    expect(hostText).toContain('Standalone App Mode');
+    expect(hostText).toContain('Keyboard Shortcuts');
+
+    pwa.isOnline.set(true);
+    pwa.updateAvailable.set(false);
+  });
 });
