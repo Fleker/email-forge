@@ -3,6 +3,7 @@ import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { AppComponent } from './app.component';
 import { CategoryRegistryService } from './services/category-registry.service';
 import { GmailApiService } from './services/gmail-api.service';
+import { PwaService, parseLaunchIntent } from './services/pwa.service';
 import { RawEmailMessage } from './models/mail.model';
 import {
   hasVisibleHtmlContent,
@@ -1486,5 +1487,74 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     expect(result).toEqual({ flushed: 1, remaining: 0 });
     expect(gmail.pendingOfflineActionsCount()).toBe(0);
     expect(replayedUrls.some((u) => u.includes('/messages/off_m1/modify'))).toBeTrue();
+  });
+
+  it('should parse PWA launch intents (mailto, share target, shortcuts) without interfering with OAuth', () => {
+    // OAuth callback ?code=... must never be intercepted
+    expect(parseLaunchIntent('?code=4/0Abcd&scope=gmail')).toBeNull();
+
+    // mailto: protocol handler
+    const mailtoIntent = parseLaunchIntent(
+      '?mailto=' +
+        encodeURIComponent(
+          'mailto:alice@example.com?subject=Hello%20Forge&cc=bob@example.com&body=Line%201'
+        )
+    );
+    expect(mailtoIntent).toEqual({
+      type: 'compose',
+      to: 'alice@example.com',
+      cc: 'bob@example.com',
+      subject: 'Hello Forge',
+      body: 'Line 1',
+    });
+
+    // Web Share Target
+    const shareIntent = parseLaunchIntent(
+      '?share_title=Cool%20Post&share_text=Check%20this%20out&share_url=https%3A%2F%2Fexample.com'
+    );
+    expect(shareIntent).toEqual({
+      type: 'compose',
+      subject: 'Cool Post',
+      body: 'Check this out\n\nhttps://example.com',
+    });
+
+    // App shortcuts
+    expect(parseLaunchIntent('?action=compose')).toEqual({ type: 'compose' });
+    expect(parseLaunchIntent('?category=two_factor')).toEqual({
+      type: 'category',
+      categoryId: 'two_factor',
+    });
+  });
+
+  it('should update OS app badge count and persist PWA preferences', async () => {
+    const pwa = TestBed.inject(PwaService);
+    let badgeArg: number | undefined;
+    let cleared = false;
+
+    const origSet = navigator.setAppBadge;
+    const origClear = navigator.clearAppBadge;
+    navigator.setAppBadge = async (n?: number) => {
+      badgeArg = n;
+    };
+    navigator.clearAppBadge = async () => {
+      cleared = true;
+    };
+
+    try {
+      await pwa.updateAppBadge(7);
+      expect(pwa.lastBadgeCount()).toBe(7);
+      expect(badgeArg).toBe(7);
+
+      await pwa.updateAppBadge(0);
+      expect(pwa.lastBadgeCount()).toBe(0);
+      expect(cleared).toBeTrue();
+    } finally {
+      navigator.setAppBadge = origSet;
+      navigator.clearAppBadge = origClear;
+    }
+
+    pwa.setAutoSyncEnabled(true);
+    expect(pwa.autoSyncEnabled()).toBeTrue();
+    expect(JSON.parse(localStorage.getItem('mail_forge_pwa_prefs') || '{}').autoSyncEnabled).toBeTrue();
   });
 });
