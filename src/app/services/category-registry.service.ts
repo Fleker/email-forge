@@ -561,7 +561,13 @@ export class CategoryRegistryService {
       viewTemplate: 'finance_ledger',
       match: (email: RawEmailMessage) => {
         const fromEmail = email.fromEmail.toLowerCase();
+        const fromName = email.fromName.toLowerCase();
         const combined = `${email.fromName} ${email.subject} ${email.snippet} ${email.bodyText}`;
+
+        // Robinhood updates & digests belong in Newsletters
+        if (fromEmail.includes('robinhood.com') || fromName.includes('robinhood')) {
+          return false;
+        }
 
         if (fromEmail.includes('zellepay.com') || /\bzelle\b/i.test(combined)) {
           return true;
@@ -581,7 +587,6 @@ export class CategoryRegistryService {
           fromEmail.includes('vanguard.com') ||
           fromEmail.includes('fidelity.com') ||
           fromEmail.includes('schwab.com') ||
-          fromEmail.includes('robinhood.com') ||
           fromEmail.includes('etrade.com') ||
           fromEmail.includes('wealthfront.com') ||
           fromEmail.includes('betterment.com') ||
@@ -1229,7 +1234,13 @@ export class CategoryRegistryService {
       from.includes('morningbrew.com') ||
       from.includes('stratechery.com') ||
       from.includes('readwise.io') ||
-      from.includes('feedbin.com')
+      from.includes('feedbin.com') ||
+      from.includes('robinhood.com') ||
+      from.includes('robinhood') ||
+      from.includes('bandcamp.com') ||
+      from.includes('bandcamp') ||
+      from.includes('nextdoor.com') ||
+      from.includes('nextdoor')
     );
   }
 

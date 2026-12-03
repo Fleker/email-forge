@@ -1121,4 +1121,75 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     expect(unlabeledPromo.categoryId).toBe('promotions');
     expect(unlabeledPromo.promotionMeta?.promoCode).toBe('GEAR20');
   });
+
+  it('should classify Robinhood, Bandcamp, and Nextdoor emails as Newsletters', () => {
+    const registry = TestBed.inject(CategoryRegistryService);
+
+    const robinhood = registry.categorize({
+      id: 'nl_robinhood',
+      threadId: 'th_rh',
+      accountId: 'acct_personal',
+      accountEmail: 'nick.personal@gmail.com',
+      fromName: 'Robinhood Snacks',
+      fromEmail: 'snacks@robinhood.com',
+      toEmail: 'nick.personal@gmail.com',
+      subject: 'Daily market briefing: tech earnings & dividend watch',
+      snippet: 'Markets opened higher today as traders weighed quarterly statements.',
+      bodyText:
+        'Markets opened higher today as traders weighed quarterly dividend reports and trading volume.',
+      bodyHtml: '',
+      timestamp: '2026-12-03T12:00:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD', 'CATEGORY_PROMOTIONS'],
+      headers: { 'list-unsubscribe': '<https://robinhood.com/unsubscribe>' },
+    });
+    expect(robinhood.categoryId).toBe('newsletters');
+    expect(robinhood.newsletterMeta?.publication).toContain('Robinhood');
+
+    const bandcamp = registry.categorize({
+      id: 'nl_bandcamp',
+      threadId: 'th_bc',
+      accountId: 'acct_personal',
+      accountEmail: 'nick.personal@gmail.com',
+      fromName: 'Bandcamp',
+      fromEmail: 'noreply@bandcamp.com',
+      toEmail: 'nick.personal@gmail.com',
+      subject: 'New release from Synthwave Collective — Bandcamp Friday',
+      snippet: 'Listen to the new album now on Bandcamp, limited-time offer on vinyl.',
+      bodyText: 'Check out the latest release and Bandcamp Daily editorial feature.',
+      bodyHtml: '',
+      timestamp: '2026-12-03T11:00:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD', 'CATEGORY_PROMOTIONS'],
+      headers: { 'list-unsubscribe': '<https://bandcamp.com/unsubscribe>' },
+    });
+    expect(bandcamp.categoryId).toBe('newsletters');
+    expect(bandcamp.newsletterMeta?.publication).toBe('Bandcamp');
+
+    const nextdoor = registry.categorize({
+      id: 'nl_nextdoor',
+      threadId: 'th_nd',
+      accountId: 'acct_personal',
+      accountEmail: 'nick.personal@gmail.com',
+      fromName: 'Nextdoor',
+      fromEmail: 'reply@ss.email.nextdoor.com',
+      toEmail: 'nick.personal@gmail.com',
+      subject: 'Top posts in your neighborhood today',
+      snippet: 'Neighbors are discussing the new bakery opening on Main St.',
+      bodyText: 'See top neighborhood discussions, local recommendations, and community posts.',
+      bodyHtml: '',
+      timestamp: '2026-12-03T10:00:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD', 'CATEGORY_SOCIAL'],
+      headers: { 'list-unsubscribe': '<https://nextdoor.com/unsubscribe>' },
+    });
+    expect(nextdoor.categoryId).toBe('newsletters');
+    expect(nextdoor.newsletterMeta?.publication).toBe('Nextdoor');
+  });
 });
