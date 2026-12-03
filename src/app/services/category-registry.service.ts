@@ -18,8 +18,20 @@ import {
   RawEmailMessage,
   TaskMetadata,
   TaskPriority,
+  TravelBookingKind,
+  TravelBookingStatus,
+  TravelMetadata,
   TwoFactorMetadata,
 } from '../models/mail.model';
+import {
+  extractDiscountOfferSchema,
+  extractEmailActionSchema,
+  extractEventSchema,
+  extractInvoiceSchema,
+  extractOrderSchema,
+  extractTravelSchema,
+  parseIcsCalendar,
+} from './email-schema-parser';
 
 const CUSTOM_CATEGORIES_STORAGE_KEY = 'mail_forge_custom_categories';
 
@@ -33,6 +45,7 @@ export class CategoryRegistryService {
   private readonly builtInPlugins: CategoryPlugin[] = [
     this.createTwoFactorPlugin(),
     this.createOrdersPlugin(),
+    this.createTravelPlugin(),
     this.createBillsPlugin(),
     this.createFinancePlugin(),
     this.createTasksPlugin(),
@@ -61,11 +74,13 @@ export class CategoryRegistryService {
   }
 
   categorize(raw: RawEmailMessage): CategorizedEmail {
+    const primaryAction = extractEmailActionSchema(raw.bodyHtml) || undefined;
     const matched = this.plugins().filter((plugin) => plugin.match(raw));
     if (matched.length === 0) {
       return {
         raw,
         categoryId: 'inbox',
+        primaryAction,
       };
     }
 
@@ -73,6 +88,7 @@ export class CategoryRegistryService {
     return {
       raw,
       categoryId: winner.id,
+      primaryAction,
       ...winner.enrich(raw),
     };
   }
@@ -86,7 +102,7 @@ export class CategoryRegistryService {
     }
 
     // 1. Always bias specific/actionable non-newsletter categories over broad catch-alls
-    //    (e.g. Events, Orders, Bills, Tasks, Notifications, Fundraisers, Custom Rules beat Newsletters/Promotions)
+    //    (e.g. Travel, Events, Orders, Bills, Tasks, Notifications, Fundraisers, Custom Rules beat Newsletters/Promotions)
     const specificMatches = matchedPlugins.filter(
       (p) => !BROAD_FALLBACK_CATEGORIES.has(p.id)
     );
@@ -101,7 +117,17 @@ export class CategoryRegistryService {
       return twoFactor;
     }
 
-    // 3. Bias Events when an email is clearly a calendar invite or event/ticket reservation
+    // 3. Bias Travel when an email is a flight/hotel/car/rail booking (even if it says "Order/Receipt")
+    const travelPlugin = candidates.find((p) => p.id === 'travel');
+    if (
+      travelPlugin &&
+      !this.hasPhysicalShipmentSignal(raw) &&
+      !this.isCalendarInvite(raw)
+    ) {
+      return travelPlugin;
+    }
+
+    // 4. Bias Events when an email is clearly a calendar invite or event/ticket reservation
     //    that also happens to trigger order/bill/finance/task keywords (e.g. "Eventbrite Order #123"
     //    or "Invitation: Monthly Statement Review")
     const eventsPlugin = candidates.find((p) => p.id === 'events');
@@ -286,7 +312,7 @@ export class CategoryRegistryService {
       priority: 90,
       viewTemplate: 'orders_tracker',
       match: (email: RawEmailMessage) => {
-        if (/"@type"\s*:\s*"(Order|ParcelDelivery)"/i.test(email.bodyHtml)) {
+        if (extractOrderSchema(email.bodyHtml)) {
           return true;
         }
         const fromEmail = email.fromEmail.toLowerCase();
@@ -353,7 +379,7 @@ export class CategoryRegistryService {
         const isRedRiderLegLamps =
           fromEmail.includes('redriderleglamps.com') ||
           /red\s*rider\s*leg\s*lamps?/i.test(email.fromName);
-        const jsonLdOrder = this.extractSchemaOrgJsonLd(email.bodyHtml);
+        const jsonLdOrder = extractOrderSchema(email.bodyHtml);
 
         const orderNumMatch =
           combined.match(
@@ -469,7 +495,8 @@ export class CategoryRegistryService {
             (isUspsInformedDelivery ? 'https://informeddelivery.usps.com/' : undefined),
           status,
           estimatedDelivery:
-            etaMatch
+            jsonLdOrder?.estimatedDelivery ||
+            (etaMatch
               ? etaMatch[1].trim()
               : status === 'Delivered'
               ? 'Delivered'
@@ -477,7 +504,7 @@ export class CategoryRegistryService {
               ? 'Ready for Store Pickup / Drive Up'
               : isUspsInformedDelivery
               ? 'Arriving Today'
-              : 'In Transit',
+              : 'In Transit'),
           totalAmount: jsonLdOrder?.totalAmount || (totalMatch ? totalMatch[1] : undefined),
           itemsSummary:
             jsonLdOrder?.itemsSummary ||
@@ -485,6 +512,205 @@ export class CategoryRegistryService {
             (itemMatch ? itemMatch[1].trim() : email.subject),
         };
         return { orderMeta };
+      },
+    };
+  }
+
+  private createTravelPlugin(): CategoryPlugin {
+    return {
+      id: 'travel',
+      label: 'Travel & Trips',
+      icon: 'flight_takeoff',
+      badgeColor: '#0891b2',
+      description: 'Flights, boarding passes, hotels, car rentals, and train reservations',
+      priority: 88,
+      viewTemplate: 'travel_itinerary',
+      match: (email: RawEmailMessage) => {
+        if (extractTravelSchema(email.bodyHtml)) {
+          return true;
+        }
+
+        const fromEmail = email.fromEmail.toLowerCase();
+        const combined = `${email.subject} ${email.snippet} ${email.bodyText}`;
+
+        const isTravelProvider =
+          fromEmail.includes('delta.com') ||
+          fromEmail.includes('united.com') ||
+          fromEmail.includes('aa.com') ||
+          fromEmail.includes('southwest.com') ||
+          fromEmail.includes('jetblue.com') ||
+          fromEmail.includes('alaskaair.com') ||
+          fromEmail.includes('spirit.com') ||
+          fromEmail.includes('flyfrontier.com') ||
+          fromEmail.includes('britishairways.com') ||
+          fromEmail.includes('lufthansa.com') ||
+          fromEmail.includes('aircanada.com') ||
+          fromEmail.includes('marriott.com') ||
+          fromEmail.includes('hilton.com') ||
+          fromEmail.includes('hyatt.com') ||
+          fromEmail.includes('ihg.com') ||
+          fromEmail.includes('airbnb.com') ||
+          fromEmail.includes('vrbo.com') ||
+          fromEmail.includes('booking.com') ||
+          fromEmail.includes('expedia.com') ||
+          fromEmail.includes('hotels.com') ||
+          fromEmail.includes('kayak.com') ||
+          fromEmail.includes('tripit.com') ||
+          fromEmail.includes('hertz.com') ||
+          fromEmail.includes('enterprise.com') ||
+          fromEmail.includes('avis.com') ||
+          fromEmail.includes('budget.com') ||
+          fromEmail.includes('nationalcar.com') ||
+          fromEmail.includes('sixt.com') ||
+          fromEmail.includes('amtrak.com') ||
+          fromEmail.includes('eurostar.com') ||
+          fromEmail.includes('gobrightline.com') ||
+          fromEmail.includes('greyhound.com');
+
+        const hasBookingSignal =
+          /\b(itinerary|confirmation\s*(?:code|number|#)|record locator|pnr|boarding pass|check-?in (?:is )?(?:now )?open|time to check in|flight\s+#?[A-Z]{0,2}\d{2,4}|gate\s+[A-Z]?\d+|your (?:trip|flight|stay|reservation|booking)|reservation confirmed|booking confirmed|check-?in date|check-?out date|e-?ticket|rental confirmation|pickup location)\b/i.test(
+            combined
+          );
+
+        const isPureTravelPromo =
+          /\b(earn bonus miles|bonus points|apply for the|credit card offer|flash sale|% off flights|book your next getaway|fares starting at|escape to|limited[- ]time offer|promo code)\b/i.test(
+            combined
+          ) && !/\b(confirmation\s*(?:code|number|#)|record locator|pnr|boarding pass|check-?in (?:is )?(?:now )?open|your itinerary|reservation confirmed)\b/i.test(combined);
+
+        if (isPureTravelPromo) {
+          return false;
+        }
+
+        if (isTravelProvider && hasBookingSignal) {
+          return true;
+        }
+
+        return /\b(flight confirmation|boarding pass|time to check in|check-?in (?:is )?now open|flight itinerary|hotel reservation|hotel confirmation|your stay at|airbnb reservation|car rental confirmation|amtrak e-?ticket|train ticket|travel itinerary|trip confirmation)\b/i.test(
+          email.subject
+        );
+      },
+      enrich: (email: RawEmailMessage) => {
+        const schema = extractTravelSchema(email.bodyHtml);
+        const combined = `${email.subject}\n${email.bodyText}\n${email.snippet}`;
+        const fromEmail = email.fromEmail.toLowerCase();
+
+        let kind: TravelBookingKind = schema?.kind || 'Trip';
+        if (!schema?.kind) {
+          if (
+            /\b(flight|airline|boarding pass|gate|airport|airways|delta|united|american airlines|southwest|jetblue|alaska air)\b/i.test(
+              `${email.fromName} ${combined}`
+            )
+          ) {
+            kind = 'Flight';
+          } else if (
+            /\b(hotel|resort|inn|suites|marriott|hilton|hyatt|ihg|airbnb|vrbo|check-?out|room|stay at)\b/i.test(
+              `${email.fromName} ${combined}`
+            )
+          ) {
+            kind = 'Hotel';
+          } else if (
+            /\b(rental car|car rental|hertz|enterprise|avis|budget|national|sixt|pickup location)\b/i.test(
+              `${email.fromName} ${combined}`
+            )
+          ) {
+            kind = 'Car Rental';
+          } else if (
+            /\b(amtrak|train|rail|eurostar|brightline|station)\b/i.test(
+              `${email.fromName} ${combined}`
+            )
+          ) {
+            kind = 'Train';
+          } else if (/\b(greyhound|bus|coach)\b/i.test(`${email.fromName} ${combined}`)) {
+            kind = 'Bus';
+          }
+        }
+
+        const pnrMatch = combined.match(
+          /\b(?:confirmation|record locator|pnr|booking|reservation)\s*(?:code|number|#|id)?\s*[:#]?\s*([A-Z0-9]{5,12})\b/i
+        );
+        const rawPnr = pnrMatch?.[1]?.toUpperCase();
+        const confirmationCode =
+          schema?.confirmationCode ||
+          (rawPnr && !/^(NUMBER|STATUS|EMAIL|HOTEL|FLIGHT|CHECK|DATES|TOTAL|PRICE)$/i.test(rawPnr)
+            ? rawPnr
+            : undefined);
+
+        const routeMatch =
+          combined.match(/\b([A-Z]{3})\s*(?:->|→|–|-|to)\s*([A-Z]{3})\b/) ||
+          combined.match(/\(([A-Z]{3})\)\s*(?:->|→|–|-|to)\s*[^(]{0,30}\(([A-Z]{3})\)/);
+        const flightNumMatch = combined.match(
+          /\b(?:flight|train)\s*#?\s*([A-Z]{2}\s*\d{1,4}|\d{2,4})\b/i
+        );
+        const seatMatch =
+          combined.match(/\bseat\s*[:#]?\s*(\d{1,2}[A-K])\b/i) ||
+          combined.match(/\broom\s*(?:type)?\s*[:#]?\s*([^\n\r,]{3,42})/i);
+        const boardingMatch = combined.match(
+          /\b(?:boarding\s+)?(?:group|zone)\s*[:#]?\s*([A-Z0-9]{1,8})\b/i
+        );
+        const depMatch = combined.match(
+          /\b(?:departs?|departure|check-?in(?:\s+date)?|pick-?up)\s*[:#]?\s*([^\n\r]{4,48})/i
+        );
+        const arrMatch = combined.match(
+          /\b(?:arrives?|arrival|check-?out(?:\s+date)?|drop-?off)\s*[:#]?\s*([^\n\r]{4,48})/i
+        );
+
+        let status: TravelBookingStatus = schema?.status || 'Confirmed';
+        if (/\b(check-?in (?:is )?(?:now )?open|time to check in|ready to check in|boarding pass ready)\b/i.test(combined)) {
+          status = 'Check-In Open';
+        } else if (/\b(flight delayed|delay notice|is delayed)\b/i.test(combined)) {
+          status = 'Delayed';
+        } else if (/\b(flight cance|reservation cance|booking cance|trip cance)\b/i.test(combined)) {
+          status = 'Canceled';
+        }
+
+        const primaryAction = extractEmailActionSchema(email.bodyHtml);
+        const allUrls = Array.from(
+          `${combined}\n${email.bodyHtml}`.matchAll(/https?:\/\/[^\s"'<>]+/gi),
+          (m) => m[0]
+        );
+        const checkinUrl =
+          schema?.checkinUrl ||
+          primaryAction?.url ||
+          allUrls.find((u) => /check-?in|manage|itinerary|reservation|trip|boarding/i.test(u)) ||
+          allUrls.find((u) => !/unsubscribe|optout|preferences/i.test(u));
+
+        const defaultProvider = fromEmail.includes('delta.com')
+          ? 'Delta Air Lines'
+          : fromEmail.includes('united.com')
+          ? 'United Airlines'
+          : fromEmail.includes('aa.com')
+          ? 'American Airlines'
+          : fromEmail.includes('marriott.com')
+          ? 'Marriott'
+          : fromEmail.includes('hilton.com')
+          ? 'Hilton'
+          : fromEmail.includes('airbnb.com')
+          ? 'Airbnb'
+          : fromEmail.includes('amtrak.com')
+          ? 'Amtrak'
+          : this.cleanSenderBrand(email.fromName, email.fromEmail);
+
+        const travelMeta: TravelMetadata = {
+          kind,
+          provider: schema?.provider || defaultProvider,
+          confirmationCode,
+          origin: schema?.origin || routeMatch?.[1],
+          destination: schema?.destination || routeMatch?.[2],
+          departureTime: schema?.departureTime || depMatch?.[1]?.trim(),
+          arrivalTime: schema?.arrivalTime || arrMatch?.[1]?.trim(),
+          flightOrTrainNumber: schema?.flightOrTrainNumber || flightNumMatch?.[1]?.trim(),
+          seatOrRoom:
+            schema?.seatOrRoom ||
+            (seatMatch
+              ? /^\d{1,2}[A-K]$/i.test(seatMatch[1])
+                ? `Seat ${seatMatch[1].toUpperCase()}`
+                : seatMatch[1].trim()
+              : undefined),
+          boardingGroup: schema?.boardingGroup || boardingMatch?.[1]?.toUpperCase(),
+          checkinUrl,
+          status,
+        };
+        return { travelMeta };
       },
     };
   }
@@ -499,6 +725,9 @@ export class CategoryRegistryService {
       priority: 85,
       viewTemplate: 'bills_ledger',
       match: (email: RawEmailMessage) => {
+        if (extractInvoiceSchema(email.bodyHtml)) {
+          return true;
+        }
         const combined = `${email.subject} ${email.snippet} ${email.bodyText}`;
         if (/\bzelle\b/i.test(combined)) {
           return false;
@@ -604,25 +833,29 @@ export class CategoryRegistryService {
           billerName = 'TruMark Financial';
         }
 
+        const schemaInvoice = extractInvoiceSchema(email.bodyHtml);
         const rawAmount = amountMatch ? amountMatch[1] : '0.00';
-        const numeric = parseFloat(rawAmount.replace(/,/g, '')) || 0;
+        const numeric =
+          schemaInvoice?.amountNumeric ?? (parseFloat(rawAmount.replace(/,/g, '')) || 0);
         const urlMatch = combined.match(/https?:\/\/[^\s"'<>]+/i);
 
         const billMeta: BillMetadata = {
-          billerName,
-          billType,
-          accountLast4: last4Match ? last4Match[1] : undefined,
-          amountDue: `$${rawAmount}`,
+          billerName: schemaInvoice?.billerName || billerName,
+          billType: schemaInvoice?.billType && billType === 'Credit Card' ? schemaInvoice.billType : billType,
+          accountLast4: schemaInvoice?.accountLast4 || (last4Match ? last4Match[1] : undefined),
+          amountDue: schemaInvoice?.amountDue || `$${rawAmount}`,
           amountNumeric: numeric,
-          dueDate: dueMatch
-            ? dueMatch[1]
-            : status === 'Paid'
-            ? 'Completed'
-            : 'Upcoming',
-          minimumPayment: minMatch ? minMatch[1] : undefined,
-          autopay,
-          status,
-          payUrl: urlMatch ? urlMatch[0] : undefined,
+          dueDate:
+            schemaInvoice?.dueDate ||
+            (dueMatch
+              ? dueMatch[1]
+              : status === 'Paid'
+              ? 'Completed'
+              : 'Upcoming'),
+          minimumPayment: schemaInvoice?.minimumPayment || (minMatch ? minMatch[1] : undefined),
+          autopay: schemaInvoice?.status === 'Autopay Scheduled' || autopay,
+          status: schemaInvoice?.status || status,
+          payUrl: schemaInvoice?.payUrl || (urlMatch ? urlMatch[0] : undefined),
         };
         return { billMeta };
       },
@@ -897,6 +1130,7 @@ export class CategoryRegistryService {
           source = 'Google Developer';
         }
 
+        const primaryAction = extractEmailActionSchema(email.bodyHtml);
         const urlMatch = combined.match(/https?:\/\/[^\s"'<>]+/i);
 
         const taskMeta: TaskMetadata = {
@@ -904,7 +1138,7 @@ export class CategoryRegistryService {
           actionType,
           deadline: deadlineMatch ? deadlineMatch[1].trim() : undefined,
           priority,
-          actionUrl: urlMatch ? urlMatch[0] : undefined,
+          actionUrl: primaryAction?.url || (urlMatch ? urlMatch[0] : undefined),
         };
         return { taskMeta };
       },
@@ -991,6 +1225,9 @@ export class CategoryRegistryService {
         return hasCalendarOrEventAction && hasDateOrTime;
       },
       enrich: (email: RawEmailMessage) => {
+        const schemaEvent = extractEventSchema(email.bodyHtml);
+        const icsEvent = parseIcsCalendar(email.icsContent || email.bodyText || '');
+        const primaryAction = extractEmailActionSchema(email.bodyHtml);
         const combined = `${email.subject}\n${email.bodyText}\n${email.snippet}`;
         const combinedWithHtml = `${combined}\n${email.bodyHtml}`;
         const cleanedSubject = email.subject
@@ -1013,43 +1250,74 @@ export class CategoryRegistryService {
           /https?:\/\/(?:meet\.google\.com\/[a-z-]+|[^\s"'<>]*zoom\.us\/[jw]\/[^\s"'<>]+|teams\.microsoft\.com\/l\/meetup-join[^\s"'<>]+|lu\.ma\/[^\s"'<>]+|(?:www\.)?eventbrite\.com\/e\/[^\s"'<>]+|(?:www\.)?partiful\.com\/e\/[^\s"'<>]+|(?:www\.)?ticketmaster\.com\/[^\s"'<>]+|calendly\.com\/[^\s"'<>]+)/i
         );
 
-        const location = whereMatch
-          ? whereMatch[1].trim()
-          : meetMatch
-          ? meetMatch[0]
-          : 'Online / See Invite';
+        const location =
+          schemaEvent?.location ||
+          icsEvent?.location ||
+          (whereMatch
+            ? whereMatch[1].trim()
+            : meetMatch
+            ? meetMatch[0]
+            : 'Online / See Invite');
 
         const isAccepted =
           /^accepted:/i.test(email.subject) ||
           /\b(you(?:'|’)re registered|registration confirmed|rsvp confirmed|your tickets? (?:are|for)|ticket confirmation|reservation confirmed)\b/i.test(
             combined
           );
+        const isDeclined =
+          /^declined:/i.test(email.subject) ||
+          icsEvent?.status === 'CANCELLED' ||
+          icsEvent?.method === 'CANCEL';
+
+        const meetingUrl =
+          meetMatch?.[0] ||
+          icsEvent?.url ||
+          schemaEvent?.meetingUrl ||
+          primaryAction?.url;
 
         const eventMeta: EventMetadata = {
-          eventTitle: cleanedSubject || email.subject,
-          organizer: email.fromName || email.fromEmail,
-          startTime: subjectWhenMatch
-            ? subjectWhenMatch[1].trim()
-            : bodyWhenMatch
-            ? bodyWhenMatch[1].trim()
-            : inlineWhenMatch
-            ? inlineWhenMatch[1].trim()
-            : 'Upcoming',
+          eventTitle:
+            schemaEvent?.eventTitle ||
+            icsEvent?.summary ||
+            cleanedSubject ||
+            email.subject,
+          organizer:
+            schemaEvent?.organizer ||
+            icsEvent?.organizer ||
+            email.fromName ||
+            email.fromEmail,
+          startTime:
+            schemaEvent?.startTime ||
+            icsEvent?.startTime ||
+            (subjectWhenMatch
+              ? subjectWhenMatch[1].trim()
+              : bodyWhenMatch
+              ? bodyWhenMatch[1].trim()
+              : inlineWhenMatch
+              ? inlineWhenMatch[1].trim()
+              : 'Upcoming'),
+          endTime: schemaEvent?.endTime || icsEvent?.endTime,
           location,
-          meetingUrl: meetMatch ? meetMatch[0] : undefined,
+          meetingUrl,
           isVirtual: Boolean(
-            (meetMatch && /meet\.google|zoom\.us|teams\.microsoft/i.test(meetMatch[0])) ||
+            (meetingUrl && /meet\.google|zoom\.us|teams\.microsoft/i.test(meetingUrl)) ||
               /\b(meet\.google|zoom\.us|teams\.microsoft|webinar|virtual|online|livestream|listening party)\b/i.test(
                 `${location} ${email.subject}`
               )
           ),
-          rsvpStatus: isAccepted
-            ? 'Accepted'
-            : /^tentative:/i.test(email.subject)
-            ? 'Tentative'
-            : /^declined:/i.test(email.subject)
-            ? 'Declined'
-            : 'Needs Action',
+          rsvpStatus:
+            schemaEvent?.rsvpStatus ||
+            (isDeclined
+              ? 'Declined'
+              : isAccepted
+              ? 'Accepted'
+              : /^tentative:/i.test(email.subject)
+              ? 'Tentative'
+              : 'Needs Action'),
+          seatInfo: schemaEvent?.seatInfo,
+          partySize: schemaEvent?.partySize,
+          reservationNumber: schemaEvent?.reservationNumber,
+          calendarMethod: icsEvent?.method,
         };
         return { eventMeta };
       },
@@ -1150,24 +1418,37 @@ export class CategoryRegistryService {
         const combined = `${email.subject}\n${email.bodyText}\n${email.snippet}`;
         const repoMatch = email.subject.match(/\[([\w.-]+\/[\w.-]+)\]/);
         const refMatch = email.subject.match(/\(#(\d+)\)|#(\d+)/);
+        const primaryAction = extractEmailActionSchema(email.bodyHtml);
         const urlMatch = combined.match(/https?:\/\/(?:github\.com|gitlab\.com|[^\s"'<>]+)\/[^\s"'<>]+/i);
+        const githubReason = email.headers['x-github-reason']?.trim();
 
         let kind: NotificationMetadata['kind'] = 'Alert';
         let statusBadge = 'Update';
-        if (/\b(pull request|pr|review requested|merged)\b/i.test(combined) || /\/pull\//i.test(combined)) {
+        if (
+          githubReason === 'review_requested' ||
+          /\b(pull request|pr|review requested|merged)\b/i.test(combined) ||
+          /\/pull\//i.test(combined)
+        ) {
           kind = 'PR';
           statusBadge = /\bmerged\b/i.test(combined)
             ? 'Merged'
-            : /\breview requested\b/i.test(combined)
+            : githubReason === 'review_requested' || /\breview requested\b/i.test(combined)
             ? 'Review Requested'
             : 'PR Active';
-        } else if (/\b(workflow|ci|build|run failed|checks failed|pipeline)\b/i.test(combined)) {
+        } else if (
+          githubReason === 'ci_activity' ||
+          /\b(workflow|ci|build|run failed|checks failed|pipeline)\b/i.test(combined)
+        ) {
           kind = 'CI';
           statusBadge = /\bfailed\b/i.test(combined) ? 'CI Failed' : 'CI Passed';
         } else if (/\b(release|published|tag)\b/i.test(combined)) {
           kind = 'Release';
           statusBadge = 'New Release';
-        } else if (/\b(mentioned you|@fleker)\b/i.test(combined)) {
+        } else if (
+          githubReason === 'mention' ||
+          githubReason === 'team_mention' ||
+          /\b(mentioned you|@fleker)\b/i.test(combined)
+        ) {
           kind = 'Mention';
           statusBadge = 'Mentioned';
         } else if (/\/issues\//i.test(combined) || /\bissue\b/i.test(combined)) {
@@ -1190,7 +1471,8 @@ export class CategoryRegistryService {
           kind,
           referenceId: refMatch ? `#${refMatch[1] || refMatch[2]}` : undefined,
           statusBadge,
-          actionUrl: urlMatch ? urlMatch[0] : undefined,
+          actionUrl: primaryAction?.url || (urlMatch ? urlMatch[0] : undefined),
+          githubReason: githubReason || undefined,
         };
         return { notificationMeta };
       },
@@ -1328,6 +1610,9 @@ export class CategoryRegistryService {
           author: email.fromEmail,
           estimatedReadMinutes,
           unsubscribeUrl: unsubMatch ? unsubMatch[1] || unsubMatch[0] : undefined,
+          oneClickUnsubscribe: /list-unsubscribe=one-click/i.test(
+            email.headers['list-unsubscribe-post'] || ''
+          ),
           keyTakeaways: sentences.length > 0 ? sentences : [email.snippet],
         };
         return { newsletterMeta };
@@ -1344,8 +1629,10 @@ export class CategoryRegistryService {
       description: 'Retail sales, discount codes, coupons, and commercial marketing blasts',
       priority: 55,
       viewTemplate: 'promotions_deals',
-      match: (email: RawEmailMessage) => this.isPromotionalEmail(email),
+      match: (email: RawEmailMessage) =>
+        Boolean(extractDiscountOfferSchema(email.bodyHtml)) || this.isPromotionalEmail(email),
       enrich: (email: RawEmailMessage) => {
+        const schemaOffer = extractDiscountOfferSchema(email.bodyHtml);
         const textOnly = `${email.subject}\n${email.bodyText || email.snippet}`;
         const combined = `${textOnly}\n${email.bodyHtml}`;
 
@@ -1359,9 +1646,10 @@ export class CategoryRegistryService {
           /\b(?:promo code|coupon code|discount code|use code|enter code|code)\s*[:#]?\s*([A-Z0-9]{4,18})\b/i
         );
         const promoCode =
-          codeMatch && !/^(is|for|the|now|today|here|save|off|your)$/i.test(codeMatch[1])
+          schemaOffer?.promoCode ||
+          (codeMatch && !/^(is|for|the|now|today|here|save|off|your)$/i.test(codeMatch[1])
             ? codeMatch[1].toUpperCase()
-            : undefined;
+            : undefined);
 
         const expiresMatch = textOnly.match(
           /\b(ends tonight|expires tonight|today only|this weekend|limited[- ]time|ends\s+[A-Za-z]+\s+\d{1,2}|through\s+[A-Za-z]+)\b/i
@@ -1376,15 +1664,24 @@ export class CategoryRegistryService {
           combined.matchAll(/https?:\/\/[^\s"'<>]+/gi),
           (m) => m[0]
         );
-        const shopUrl = allUrls.find((u) => !/unsubscribe|optout|preferences/i.test(u));
+        const shopUrl =
+          schemaOffer?.shopUrl ||
+          allUrls.find((u) => !/unsubscribe|optout|preferences/i.test(u));
 
         const promotionMeta: PromotionMetadata = {
           brand: this.cleanSenderBrand(email.fromName, email.fromEmail),
-          offerHighlight: offerMatch ? offerMatch[1].trim().toUpperCase() : undefined,
+          offerHighlight:
+            schemaOffer?.offerHighlight ||
+            (offerMatch ? offerMatch[1].trim().toUpperCase() : undefined),
           promoCode,
-          expiresNote: expiresMatch ? expiresMatch[1].trim() : undefined,
+          expiresNote:
+            schemaOffer?.expiresNote ||
+            (expiresMatch ? expiresMatch[1].trim() : undefined),
           shopUrl,
           unsubscribeUrl: unsubMatch ? unsubMatch[1] || unsubMatch[0] : undefined,
+          oneClickUnsubscribe: /list-unsubscribe=one-click/i.test(
+            email.headers['list-unsubscribe-post'] || ''
+          ),
         };
         return { promotionMeta };
       },
@@ -1392,6 +1689,9 @@ export class CategoryRegistryService {
   }
 
   private isCalendarInvite(email: RawEmailMessage): boolean {
+    if (email.icsContent) {
+      return true;
+    }
     const contentType = (email.headers['content-type'] || '').toLowerCase();
     if (contentType.includes('text/calendar')) {
       return true;
@@ -1413,11 +1713,7 @@ export class CategoryRegistryService {
   }
 
   private isEventTicketOrVenueEmail(email: RawEmailMessage): boolean {
-    if (
-      /"@type"\s*:\s*"(Event|EventReservation|FoodEstablishmentReservation|MusicEvent|TheaterEvent|ScreeningEvent|SocialEvent|BusinessEvent)"/i.test(
-        email.bodyHtml
-      )
-    ) {
+    if (extractEventSchema(email.bodyHtml)) {
       return true;
     }
     const from = email.fromEmail.toLowerCase();
@@ -1534,27 +1830,6 @@ export class CategoryRegistryService {
         combined
       )
     );
-  }
-
-  private extractSchemaOrgJsonLd(html: string): Partial<OrderMetadata> | null {
-    if (!html) return null;
-    const match = html.match(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/i);
-    if (!match) return null;
-    try {
-      const data = JSON.parse(match[1].trim());
-      const node = Array.isArray(data) ? data[0] : data;
-      if (!node) return null;
-      return {
-        merchant: node.seller?.name || node.provider?.name,
-        orderNumber: node.orderNumber || node.partOfOrder?.orderNumber,
-        trackingNumber: node.trackingNumber,
-        trackingUrl: node.trackingUrl,
-        totalAmount: node.price ? `$${node.price}` : undefined,
-        itemsSummary: node.acceptedOffer?.[0]?.itemOffered?.name || node.itemShipped?.name,
-      };
-    } catch {
-      return null;
-    }
   }
 
   private buildCarrierTrackingUrl(

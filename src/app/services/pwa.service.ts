@@ -357,6 +357,8 @@ export class PwaService {
     if (!this.supportsNativeShare) return false;
     try {
       const url =
+        email.primaryAction?.url ||
+        email.travelMeta?.checkinUrl ||
         email.newsletterMeta?.unsubscribeUrl ||
         email.orderMeta?.trackingUrl ||
         email.taskMeta?.actionUrl ||

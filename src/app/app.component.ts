@@ -141,6 +141,11 @@ export class AppComponent implements OnInit, OnDestroy {
         item.raw.bodyText,
         item.orderMeta?.trackingNumber || '',
         item.orderMeta?.orderNumber || '',
+        item.travelMeta?.provider || '',
+        item.travelMeta?.confirmationCode || '',
+        item.travelMeta?.origin || '',
+        item.travelMeta?.destination || '',
+        item.travelMeta?.flightOrTrainNumber || '',
         item.billMeta?.billerName || '',
         item.financeMeta?.institution || '',
         item.financeMeta?.counterparty || '',
@@ -336,6 +341,28 @@ export class AppComponent implements OnInit, OnDestroy {
       total: items.length,
       urgentCount,
       devActionCount,
+    };
+  });
+
+  // Travel summary KPIs
+  readonly travelSummary = computed(() => {
+    const items = this.activeEmails().filter((e) => e.categoryId === 'travel');
+    const flights = items.filter((t) => t.travelMeta?.kind === 'Flight').length;
+    const staysAndGround = items.filter(
+      (t) =>
+        t.travelMeta?.kind === 'Hotel' ||
+        t.travelMeta?.kind === 'Car Rental' ||
+        t.travelMeta?.kind === 'Train' ||
+        t.travelMeta?.kind === 'Bus'
+    ).length;
+    const checkInReady = items.filter(
+      (t) => t.travelMeta?.status === 'Check-In Open'
+    ).length;
+    return {
+      total: items.length,
+      flights,
+      staysAndGround,
+      checkInReady,
     };
   });
 
@@ -682,6 +709,29 @@ export class AppComponent implements OnInit, OnDestroy {
     if (repoOrProject === 'Google Voice') return 'Archive Texts';
     if (repoOrProject === 'Trakt') return 'Archive Activity';
     return 'Archive Repo';
+  }
+
+  getTravelKindIcon(kind?: string): string {
+    switch (kind) {
+      case 'Flight':
+        return 'flight';
+      case 'Hotel':
+        return 'hotel';
+      case 'Car Rental':
+        return 'directions_car';
+      case 'Train':
+        return 'train';
+      case 'Bus':
+        return 'directions_bus';
+      default:
+        return 'luggage';
+    }
+  }
+
+  async copyConfirmationCode(code: string, event?: Event): Promise<void> {
+    event?.stopPropagation();
+    await this.writeToClipboard(code);
+    this.notify(`Copied confirmation code ${code}`);
   }
 
   async copyCodeAndArchive(
