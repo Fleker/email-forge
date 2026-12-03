@@ -2,6 +2,7 @@ export type BuiltInCategoryId =
   | 'inbox'
   | 'two_factor'
   | 'orders'
+  | 'travel'
   | 'bills'
   | 'finance'
   | 'tasks'
@@ -17,6 +18,7 @@ export type CategoryViewTemplate =
   | 'unified_inbox'
   | 'two_factor_vault'
   | 'orders_tracker'
+  | 'travel_itinerary'
   | 'bills_ledger'
   | 'finance_ledger'
   | 'tasks_list'
@@ -82,6 +84,7 @@ export interface RawEmailMessage {
   snippet: string;
   bodyText: string;
   bodyHtml: string;
+  icsContent?: string;
   inlineImages?: InlineImageRef[];
   timestamp: string;
   unread: boolean;
@@ -119,6 +122,7 @@ export interface NotificationMetadata {
   actionUrl?: string;
   senderContact?: string;
   parsedMessage?: string;
+  githubReason?: string;
 }
 
 export interface NewsletterMetadata {
@@ -126,6 +130,7 @@ export interface NewsletterMetadata {
   author: string;
   estimatedReadMinutes: number;
   unsubscribeUrl?: string;
+  oneClickUnsubscribe?: boolean;
   keyTakeaways: string[];
 }
 
@@ -168,6 +173,45 @@ export interface EventMetadata {
   meetingUrl?: string;
   isVirtual: boolean;
   rsvpStatus: EventRsvpStatus;
+  seatInfo?: string;
+  partySize?: number;
+  reservationNumber?: string;
+  calendarMethod?: string;
+}
+
+export type TravelBookingKind =
+  | 'Flight'
+  | 'Hotel'
+  | 'Car Rental'
+  | 'Train'
+  | 'Bus'
+  | 'Trip';
+
+export type TravelBookingStatus =
+  | 'Confirmed'
+  | 'Check-In Open'
+  | 'Delayed'
+  | 'Canceled';
+
+export interface TravelMetadata {
+  kind: TravelBookingKind;
+  provider: string;
+  confirmationCode?: string;
+  origin?: string;
+  destination?: string;
+  departureTime?: string;
+  arrivalTime?: string;
+  flightOrTrainNumber?: string;
+  seatOrRoom?: string;
+  boardingGroup?: string;
+  checkinUrl?: string;
+  status: TravelBookingStatus;
+}
+
+export interface EmailActionHint {
+  label: string;
+  url: string;
+  actionType: 'ViewAction' | 'ConfirmAction' | 'RsvpAction' | 'SaveAction';
 }
 
 export type FinanceDirection = 'Incoming' | 'Outgoing' | 'Alert';
@@ -214,12 +258,15 @@ export interface PromotionMetadata {
   expiresNote?: string;
   shopUrl?: string;
   unsubscribeUrl?: string;
+  oneClickUnsubscribe?: boolean;
 }
 
 export interface CategorizedEmail {
   raw: RawEmailMessage;
   categoryId: CategoryId;
+  primaryAction?: EmailActionHint;
   orderMeta?: OrderMetadata;
+  travelMeta?: TravelMetadata;
   notificationMeta?: NotificationMetadata;
   newsletterMeta?: NewsletterMetadata;
   promotionMeta?: PromotionMetadata;

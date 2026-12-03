@@ -1081,7 +1081,7 @@ export class GmailApiService {
     const internalDateMs = Number(msgJson['internalDate']) || Date.now();
     const labelIds: string[] = msgJson['labelIds'] || [];
 
-    const { text, html, inlineImages } = this.extractMimeBodies(payload);
+    const { text, html, icsContent, inlineImages } = this.extractMimeBodies(payload);
 
     return {
       id: msgJson['id'],
@@ -1095,6 +1095,7 @@ export class GmailApiService {
       snippet: msgJson['snippet'] || text.slice(0, 160),
       bodyText: text || msgJson['snippet'] || '',
       bodyHtml: html || '',
+      icsContent: icsContent || undefined,
       inlineImages: inlineImages.length > 0 ? inlineImages : undefined,
       timestamp: new Date(internalDateMs).toISOString(),
       unread: labelIds.includes('UNREAD'),
@@ -1176,16 +1177,19 @@ export class GmailApiService {
   private extractMimeBodies(payload: Record<string, any>): {
     text: string;
     html: string;
+    icsContent: string;
     inlineImages: InlineImageRef[];
   } {
     let text = '';
     let html = '';
+    let icsContent = '';
     const inlineImages: InlineImageRef[] = [];
     const immediateCidMap = new Map<string, string>();
 
     const walk = (part: Record<string, any>) => {
       if (!part) return;
       const mimeType: string = (part['mimeType'] || '').toLowerCase();
+      const filename: string = (part['filename'] || '').toLowerCase();
       const data: string | undefined = part['body']?.['data'];
       const attachmentId: string | undefined = part['body']?.['attachmentId'];
 
@@ -1196,6 +1200,14 @@ export class GmailApiService {
         } else if (mimeType === 'text/html' && !html) {
           html = decoded;
         }
+      } else if (
+        data &&
+        !icsContent &&
+        (mimeType === 'text/calendar' ||
+          mimeType === 'application/ics' ||
+          filename.endsWith('.ics'))
+      ) {
+        icsContent = this.decodeBase64Url(data);
       } else if (mimeType.startsWith('image/')) {
         const partHeaders: Array<{ name: string; value: string }> =
           part['headers'] || [];
@@ -1224,7 +1236,7 @@ export class GmailApiService {
     if (html && immediateCidMap.size > 0) {
       html = this.replaceCidReferences(html, immediateCidMap);
     }
-    return { text, html, inlineImages };
+    return { text, html, icsContent, inlineImages };
   }
 
   private replaceCidReferences(
