@@ -1,0 +1,89 @@
+{
+  "name": "Mail Forge — Unified Multi-Account Gmail Triage",
+  "short_name": "Mail Forge",
+  "description": "Stateless, multi-account Gmail triage workspace with smart category UIs for 2FA codes, orders, bills, finance, tasks, newsletters, and more.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
+  "orientation": "any",
+  "theme_color": "#0f172a",
+  "background_color": "#f8fafc",
+  "categories": ["productivity", "utilities", "communication"],
+  "icons": [
+    {
+      "src": "assets/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icons/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Compose New Email",
+      "short_name": "Compose",
+      "description": "Write a new email from any connected Gmail account",
+      "url": "./?action=compose",
+      "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "2FA & Verification Codes",
+      "short_name": "2FA Codes",
+      "description": "Jump directly to active one-time passcodes",
+      "url": "./?category=two_factor",
+      "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Orders & Packages",
+      "short_name": "Orders",
+      "description": "Track shipments, Target orders, and USPS Informed Delivery",
+      "url": "./?category=orders",
+      "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Tasks & Actions",
+      "short_name": "Tasks",
+      "description": "Review Google Developer Actions and action-required emails",
+      "url": "./?category=tasks",
+      "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ],
+  "protocol_handlers": [
+    {
+      "protocol": "mailto",
+      "url": "./?mailto=%s"
+    }
+  ],
+  "share_target": {
+    "action": "./",
+    "method": "GET",
+    "enctype": "application/x-www-form-urlencoded",
+    "params": {
+      "title": "share_title",
+      "text": "share_text",
+      "url": "share_url"
+    }
+  },
+  "launch_handler": {
+    "client_mode": ["focus-existing", "auto"]
+  }
+}
