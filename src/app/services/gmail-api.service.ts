@@ -1579,6 +1579,50 @@ export class GmailApiService {
         },
       },
 
+      // 2b. Travel & Trips
+      {
+        id: 'msg_travel_delta',
+        threadId: 'th_travel_delta',
+        accountId: 'acct_personal',
+        accountEmail: 'nick.personal@gmail.com',
+        fromName: 'Delta Air Lines',
+        fromEmail: 'DeltaAirLines@t.delta.com',
+        toEmail: 'nick.personal@gmail.com',
+        subject: 'Time to check in for Flight DL 412 (JFK → SFO) — Confirmation #K9M4TP',
+        snippet: 'Check-in is now open for Delta Flight 412 from JFK to SFO. Seat 14A, Group Main 1.',
+        bodyText:
+          'Check-in is now open for your flight to San Francisco!\nConfirmation Code: K9M4TP\nFlight: DL 412\nRoute: JFK -> SFO\nSeat: 14A\nBoarding Group: Main 1\nCheck in online: https://www.delta.com/checkin',
+        bodyHtml:
+          `<script type="application/ld+json">{"@context":"http://schema.org","@type":"FlightReservation","reservationNumber":"K9M4TP","reservationStatus":"http://schema.org/ReservationConfirmed","airplaneSeat":"14A","boardingGroup":"Main 1","checkinUrl":"https://www.delta.com/checkin","reservationFor":{"@type":"Flight","flightNumber":"412","airline":{"@type":"Airline","name":"Delta Air Lines","iataCode":"DL"},"departureAirport":{"@type":"Airport","iataCode":"JFK"},"arrivalAirport":{"@type":"Airport","iataCode":"SFO"},"departureTime":"2026-12-12T08:30:00-05:00","arrivalTime":"2026-12-12T12:05:00-08:00"},"potentialAction":{"@type":"ViewAction","name":"Check In Online","target":"https://www.delta.com/checkin"}}</script>`,
+        timestamp: '2026-11-16T15:10:00Z',
+        unread: true,
+        starred: true,
+        archived: false,
+        labels: ['INBOX', 'UNREAD', 'STARRED'],
+        headers: {},
+      },
+      {
+        id: 'msg_travel_marriott',
+        threadId: 'th_travel_marriott',
+        accountId: 'acct_personal',
+        accountEmail: 'nick.personal@gmail.com',
+        fromName: 'Marriott Bonvoy',
+        fromEmail: 'reservations@marriott.com',
+        toEmail: 'nick.personal@gmail.com',
+        subject: 'Reservation Confirmed: San Francisco Marriott Marquis (#84920144)',
+        snippet: 'Your stay in San Francisco from Dec 12 to Dec 15 is confirmed.',
+        bodyText:
+          'Reservation Confirmed\nHotel: San Francisco Marriott Marquis\nConfirmation #84920144\nCheck-In: Dec 12, 2026\nCheck-Out: Dec 15, 2026\nRoom: King Deluxe City View',
+        bodyHtml:
+          `<div itemscope itemtype="http://schema.org/LodgingReservation"><meta itemprop="reservationNumber" content="84920144" /><meta itemprop="reservationStatus" content="http://schema.org/ReservationConfirmed" /><meta itemprop="checkinTime" content="2026-12-12" /><meta itemprop="checkoutTime" content="2026-12-15" /><span itemprop="lodgingUnitDescription">King Deluxe City View</span><div itemprop="reservationFor" itemscope itemtype="http://schema.org/LodgingBusiness"><span itemprop="name">San Francisco Marriott Marquis</span><div itemprop="address" itemscope itemtype="http://schema.org/PostalAddress"><span itemprop="addressLocality">San Francisco</span>, <span itemprop="addressRegion">CA</span></div></div></div>`,
+        timestamp: '2026-11-16T11:50:00Z',
+        unread: true,
+        starred: false,
+        archived: false,
+        labels: ['INBOX', 'UNREAD'],
+        headers: {},
+      },
+
       // 3. Bills & Statements
       {
         id: 'msg_bill_1',

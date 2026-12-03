@@ -625,9 +625,16 @@ export class CategoryRegistryService {
           }
         }
 
-        const pnrMatch = combined.match(
-          /\b(?:confirmation|record locator|pnr|booking|reservation)\s*(?:code|number|#|id)?\s*[:#]?\s*([A-Z0-9]{5,12})\b/i
-        );
+        const pnrMatch =
+          combined.match(
+            /\b(?:confirmation|record locator|pnr|booking|reservation)\s*(?:code|number|#|id)?\s*[:#]\s*([A-Z0-9]{5,12})\b/i
+          ) ||
+          combined.match(
+            /\b(?:confirmation|record locator|pnr)\s+(?:code|number)\s+([A-Z0-9]{5,12})\b/i
+          ) ||
+          combined.match(
+            /\b(?:confirmation|record locator|pnr|booking|reservation)\s*(?:#|code|number)?\s*[:#]?\s*((?=[A-Z0-9]*\d)[A-Z0-9]{5,12})\b/i
+          );
         const rawPnr = pnrMatch?.[1]?.toUpperCase();
         const confirmationCode =
           schema?.confirmationCode ||
@@ -1802,6 +1809,9 @@ export class CategoryRegistryService {
 
   private isPromotionalEmail(email: RawEmailMessage): boolean {
     if (email.labels.includes('CATEGORY_PROMOTIONS')) {
+      return true;
+    }
+    if (extractDiscountOfferSchema(email.bodyHtml)) {
       return true;
     }
 

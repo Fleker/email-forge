@@ -1803,4 +1803,242 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     });
     expect(docsComment.categoryId).toBe('notifications');
   });
+
+  it('should classify Travel bookings from JSON-LD, Microdata, and text signals and compute travelSummary', () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    const app = fixture.componentInstance;
+    const registry = TestBed.inject(CategoryRegistryService);
+
+    app.selectCategory('travel');
+    expect(app.activeViewTemplate()).toBe('travel_itinerary');
+    expect(app.travelSummary().total).toBe(2);
+    expect(app.travelSummary().flights).toBe(1);
+    expect(app.travelSummary().staysAndGround).toBe(1);
+    expect(app.travelSummary().checkInReady).toBe(1);
+
+    const delta = app.activeEmails().find((e) => e.raw.id === 'msg_travel_delta')!;
+    expect(delta.travelMeta?.kind).toBe('Flight');
+    expect(delta.travelMeta?.provider).toBe('Delta Air Lines');
+    expect(delta.travelMeta?.confirmationCode).toBe('K9M4TP');
+    expect(delta.travelMeta?.origin).toBe('JFK');
+    expect(delta.travelMeta?.destination).toBe('SFO');
+    expect(delta.travelMeta?.flightOrTrainNumber).toBe('DL 412');
+    expect(delta.travelMeta?.seatOrRoom).toBe('Seat 14A');
+    expect(delta.travelMeta?.boardingGroup).toBe('Main 1');
+    expect(delta.travelMeta?.status).toBe('Check-In Open');
+    expect(delta.primaryAction?.label).toBe('Check In Online');
+
+    const marriott = app.activeEmails().find((e) => e.raw.id === 'msg_travel_marriott')!;
+    expect(marriott.travelMeta?.kind).toBe('Hotel');
+    expect(marriott.travelMeta?.provider).toBe('San Francisco Marriott Marquis');
+    expect(marriott.travelMeta?.confirmationCode).toBe('84920144');
+    expect(marriott.travelMeta?.seatOrRoom).toBe('King Deluxe City View');
+    expect(marriott.travelMeta?.destination).toContain('San Francisco, CA');
+
+    // Amtrak train itinerary also matches Travel
+    const amtrak = registry.categorize({
+      id: 'tr_amtrak_1',
+      threadId: 'th_am1',
+      accountId: 'acct_personal',
+      accountEmail: 'nick.personal@gmail.com',
+      fromName: 'Amtrak',
+      fromEmail: 'eticket@amtrak.com',
+      toEmail: 'nick.personal@gmail.com',
+      subject: 'Amtrak eTicket & Reservation Confirmation #A7F91C',
+      snippet: 'Northeast Regional Train 174 departs NYP to BOS.',
+      bodyText: 'Confirmation #A7F91C\nTrain 174\nNYP -> BOS\nDeparture: Dec 18 at 9:05 AM',
+      bodyHtml: '',
+      timestamp: '2026-12-03T15:00:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {},
+    });
+    expect(amtrak.categoryId).toBe('travel');
+    expect(amtrak.travelMeta?.kind).toBe('Train');
+    expect(amtrak.travelMeta?.confirmationCode).toBe('A7F91C');
+    expect(amtrak.travelMeta?.origin).toBe('NYP');
+    expect(amtrak.travelMeta?.destination).toBe('BOS');
+
+    // Travel airline credit-card/miles promo must NOT be misclassified as Travel booking
+    const deltaPromo = registry.categorize({
+      id: 'promo_delta_1',
+      threadId: 'th_pdelta1',
+      accountId: 'acct_personal',
+      accountEmail: 'nick.personal@gmail.com',
+      fromName: 'Delta SkyMiles',
+      fromEmail: 'delta@t.delta.com',
+      toEmail: 'nick.personal@gmail.com',
+      subject: 'Earn bonus miles on your next getaway!',
+      snippet: 'Limited-time offer: earn 60,000 bonus miles.',
+      bodyText: 'Book your next getaway with fares starting at $99.',
+      bodyHtml: '',
+      timestamp: '2026-12-03T15:05:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD', 'CATEGORY_PROMOTIONS'],
+      headers: { 'list-unsubscribe': '<https://delta.com/unsub>' },
+    });
+    expect(deltaPromo.categoryId).not.toBe('travel');
+  });
+
+  it('should extract MIME iCalendar parts, Microdata Event/Invoice/DiscountOffer schemas, and GitHub/RFC8058 headers', () => {
+    const gmail = TestBed.inject(GmailApiService);
+    const registry = TestBed.inject(CategoryRegistryService);
+
+    // 1. MIME text/calendar (.ics) extraction + cancellation detection
+    const icsRaw = [
+      'BEGIN:VCALENDAR',
+      'METHOD:CANCEL',
+      'BEGIN:VEVENT',
+      'SUMMARY:Architecture Sync',
+      'DTSTART:20261215T180000Z',
+      'LOCATION:Zoom Room B',
+      'ORGANIZER;CN="Maya Lin":mailto:maya@example.com',
+      'STATUS:CANCELLED',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+
+    const parsedIcsMsg = gmail.parseGmailApiMessage(
+      {
+        id: 'msg_ics_part',
+        threadId: 'th_ics',
+        internalDate: String(Date.now()),
+        labelIds: ['INBOX', 'UNREAD'],
+        snippet: 'Event cancelled',
+        payload: {
+          headers: [
+            { name: 'From', value: 'Maya Lin <maya@example.com>' },
+            { name: 'To', value: 'fleker.dev@gmail.com' },
+            { name: 'Subject', value: 'Canceled event: Architecture Sync' },
+          ],
+          mimeType: 'multipart/mixed',
+          parts: [
+            { mimeType: 'text/plain', body: { data: btoa('This meeting has been canceled.') } },
+            { mimeType: 'text/calendar', body: { data: btoa(icsRaw) } },
+          ],
+        },
+      },
+      gmail.accounts()[0]
+    );
+
+    expect(parsedIcsMsg.icsContent).toContain('BEGIN:VCALENDAR');
+    const categorizedIcs = registry.categorize(parsedIcsMsg);
+    expect(categorizedIcs.categoryId).toBe('events');
+    expect(categorizedIcs.eventMeta?.eventTitle).toBe('Architecture Sync');
+    expect(categorizedIcs.eventMeta?.location).toBe('Zoom Room B');
+    expect(categorizedIcs.eventMeta?.organizer).toBe('Maya Lin');
+    expect(categorizedIcs.eventMeta?.rsvpStatus).toBe('Declined');
+    expect(categorizedIcs.eventMeta?.calendarMethod).toBe('CANCEL');
+
+    // 2. EventReservation Microdata with ticketed seat
+    const concertTicket = registry.categorize({
+      id: 'ev_ticket_microdata',
+      threadId: 'th_tk',
+      accountId: 'acct_personal',
+      accountEmail: 'nick.personal@gmail.com',
+      fromName: 'Ticketmaster',
+      fromEmail: 'orders@ticketmaster.com',
+      toEmail: 'nick.personal@gmail.com',
+      subject: 'Order Confirmation #TM-44109 — Your Tickets for Brooklyn Steel',
+      snippet: 'Your mobile tickets are ready.',
+      bodyText: 'Your tickets are ready!',
+      bodyHtml: `<div itemscope itemtype="http://schema.org/EventReservation"><meta itemprop="reservationNumber" content="TM-44109" /><meta itemprop="reservationStatus" content="http://schema.org/ReservationConfirmed" /><div itemprop="reservationFor" itemscope itemtype="http://schema.org/MusicEvent"><span itemprop="name">M83 Live in Concert</span><time itemprop="startDate" datetime="2026-12-20T20:00:00">Dec 20</time><div itemprop="location" itemscope itemtype="http://schema.org/Place"><span itemprop="name">Brooklyn Steel</span></div></div><div itemprop="reservedTicket" itemscope itemtype="http://schema.org/Ticket"><div itemprop="ticketedSeat" itemscope itemtype="http://schema.org/Seat"><span itemprop="seatSection">GA</span><span itemprop="seatRow">2</span><span itemprop="seatNumber">14</span></div></div></div>`,
+      timestamp: '2026-12-03T15:15:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {},
+    });
+    expect(concertTicket.categoryId).toBe('events');
+    expect(concertTicket.eventMeta?.eventTitle).toBe('M83 Live in Concert');
+    expect(concertTicket.eventMeta?.seatInfo).toBe('Sec GA · Row 2 · Seat 14');
+    expect(concertTicket.eventMeta?.reservationNumber).toBe('TM-44109');
+    expect(concertTicket.eventMeta?.rsvpStatus).toBe('Accepted');
+
+    // 3. Schema.org Invoice in Bills
+    const schemaBill = registry.categorize({
+      id: 'bill_schema_inv',
+      threadId: 'th_bsi',
+      accountId: 'acct_commerce',
+      accountEmail: 'nick.shopping@gmail.com',
+      fromName: 'Cloud Billing',
+      fromEmail: 'billing@example.com',
+      toEmail: 'nick.shopping@gmail.com',
+      subject: 'Monthly cloud usage notice',
+      snippet: 'Statement summary attached.',
+      bodyText: 'Please review your statement.',
+      bodyHtml: `<script type="application/ld+json">{"@context":"http://schema.org","@type":"Invoice","accountId":"xxxx9921","paymentDueDate":"2026-12-28","paymentStatus":"http://schema.org/PaymentDue","provider":{"@type":"Organization","name":"CloudFlare"},"totalPaymentDue":{"@type":"PriceSpecification","price":"48.50"},"url":"https://dash.cloudflare.com/billing"}</script>`,
+      timestamp: '2026-12-03T15:20:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {},
+    });
+    expect(schemaBill.categoryId).toBe('bills');
+    expect(schemaBill.billMeta?.billerName).toBe('CloudFlare');
+    expect(schemaBill.billMeta?.amountDue).toBe('$48.50');
+    expect(schemaBill.billMeta?.accountLast4).toBe('9921');
+    expect(schemaBill.billMeta?.payUrl).toBe('https://dash.cloudflare.com/billing');
+
+    // 4. Schema.org DiscountOffer + RFC 8058 One-Click Unsubscribe in Promotions
+    const schemaPromo = registry.categorize({
+      id: 'promo_schema_1',
+      threadId: 'th_ps1',
+      accountId: 'acct_commerce',
+      accountEmail: 'nick.shopping@gmail.com',
+      fromName: 'Peak Design',
+      fromEmail: 'hello@peakdesign.com',
+      toEmail: 'nick.shopping@gmail.com',
+      subject: 'Weekend Gear Drop',
+      snippet: 'New camera cubes in stock.',
+      bodyText: 'Check out our newest travel gear.',
+      bodyHtml: `<script type="application/ld+json">[{"@type":"DiscountOffer","description":"20% off bundles","discountCode":"PACK20","availabilityEnds":"2026-12-10"},{"@type":"PromotionCard","headline":"Travel Line Sale","url":"https://www.peakdesign.com/collections/travel"}]</script>`,
+      timestamp: '2026-12-03T15:25:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {
+        'list-unsubscribe': '<https://peakdesign.com/unsub>',
+        'list-unsubscribe-post': 'List-Unsubscribe=One-Click',
+      },
+    });
+    expect(schemaPromo.categoryId).toBe('promotions');
+    expect(schemaPromo.promotionMeta?.promoCode).toBe('PACK20');
+    expect(schemaPromo.promotionMeta?.offerHighlight).toBe('20% OFF BUNDLES');
+    expect(schemaPromo.promotionMeta?.oneClickUnsubscribe).toBeTrue();
+
+    // 5. X-GitHub-Reason header populates Notification metadata
+    const ghReview = registry.categorize({
+      id: 'notif_gh_reason',
+      threadId: 'th_ghr',
+      accountId: 'acct_dev',
+      accountEmail: 'fleker.dev@gmail.com',
+      fromName: 'teammate (via GitHub)',
+      fromEmail: 'notifications@github.com',
+      toEmail: 'fleker.dev@gmail.com',
+      subject: '[fleker/mail-forge] feat: Travel schema UI (#88)',
+      snippet: 'Please take a look.',
+      bodyText: 'https://github.com/fleker/mail-forge/pull/88',
+      bodyHtml: '',
+      timestamp: '2026-12-03T15:30:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {
+        'x-github-sender': 'teammate',
+        'x-github-reason': 'review_requested',
+      },
+    });
+    expect(ghReview.categoryId).toBe('notifications');
+    expect(ghReview.notificationMeta?.statusBadge).toBe('Review Requested');
+    expect(ghReview.notificationMeta?.githubReason).toBe('review_requested');
+  });
 });
