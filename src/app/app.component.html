@@ -537,6 +537,239 @@
         }
 
         <!-- ======================================================= -->
+        <!-- 1b. TRAVEL & RESERVATIONS ITINERARY UI                  -->
+        <!-- ======================================================= -->
+        @case ('travel_itinerary') {
+          <section class="view-container">
+            <header class="view-header">
+              <div>
+                <h2 class="view-title">
+                  <mat-icon style="color: #0891b2">flight_takeoff</mat-icon>
+                  Travel & Trips
+                </h2>
+                <p class="view-subtitle">
+                  Flights, boarding passes, hotels, car rentals, and rail itineraries parsed from emails & Schema.org markup.
+                </p>
+              </div>
+              <div class="header-actions">
+                <button
+                  mat-stroked-button
+                  (click)="toggleExpandAllVisible()"
+                  [disabled]="activeEmails().length === 0"
+                >
+                  <mat-icon>{{ allVisibleExpanded() ? 'unfold_less' : 'unfold_more' }}</mat-icon>
+                  {{ allVisibleExpanded() ? 'Collapse All' : 'Expand All' }}
+                </button>
+                <button
+                  mat-stroked-button
+                  (click)="archiveAllInCurrentCategory()"
+                  [disabled]="activeEmails().length === 0"
+                >
+                  <mat-icon>done_all</mat-icon>
+                  Archive All Trips ({{ activeEmails().length }})
+                </button>
+              </div>
+            </header>
+
+            <div class="kpi-strip">
+              <mat-card class="kpi-card">
+                <div class="kpi-label">Check-In Open</div>
+                <div class="kpi-value highlight-blue">{{ travelSummary().checkInReady }}</div>
+              </mat-card>
+              <mat-card class="kpi-card">
+                <div class="kpi-label">Flights</div>
+                <div class="kpi-value">{{ travelSummary().flights }}</div>
+              </mat-card>
+              <mat-card class="kpi-card">
+                <div class="kpi-label">Stays & Ground</div>
+                <div class="kpi-value highlight-green">{{ travelSummary().staysAndGround }}</div>
+              </mat-card>
+            </div>
+
+            <div class="cards-stack">
+              @for (item of activeEmails(); track item.raw.id) {
+                <mat-card
+                  class="order-card collapsible-card"
+                  [class.unread-card]="item.raw.unread"
+                  [class.is-expanded]="isEmailExpanded(item.raw.id)"
+                >
+                  <div
+                    class="email-collapsed-row"
+                    role="button"
+                    tabindex="0"
+                    [attr.aria-expanded]="isEmailExpanded(item.raw.id)"
+                    (click)="toggleEmailExpanded(item)"
+                    (keydown.enter)="toggleEmailExpanded(item)"
+                  >
+                    <div class="collapsed-left">
+                      <mat-icon class="expand-chevron">{{
+                        isEmailExpanded(item.raw.id) ? 'expand_more' : 'chevron_right'
+                      }}</mat-icon>
+                      <mat-icon class="inline-icon" style="color: #0891b2">{{
+                        getTravelKindIcon(item.travelMeta?.kind)
+                      }}</mat-icon>
+                      <span class="travel-kind-chip">{{ item.travelMeta?.kind }}</span>
+                      <span class="merchant-badge">{{ item.travelMeta?.provider }}</span>
+                      @if (item.travelMeta?.origin && item.travelMeta?.destination) {
+                        <span class="travel-route-chip mono">
+                          {{ item.travelMeta?.origin }} → {{ item.travelMeta?.destination }}
+                        </span>
+                      } @else if (item.travelMeta?.destination) {
+                        <span class="travel-route-chip">{{ item.travelMeta?.destination }}</span>
+                      }
+                      <span class="collapsed-primary-text">{{ item.raw.subject }}</span>
+                    </div>
+
+                    <div class="collapsed-right">
+                      @if (item.travelMeta?.confirmationCode; as pnr) {
+                        <button
+                          type="button"
+                          class="travel-pnr-chip mono"
+                          (click)="copyConfirmationCode(pnr, $event)"
+                          matTooltip="Click to copy confirmation code"
+                        >
+                          PNR {{ pnr }}
+                        </button>
+                      }
+                      <span
+                        class="travel-status-pill"
+                        [attr.data-status]="item.travelMeta?.status"
+                      >
+                        {{ item.travelMeta?.status }}
+                      </span>
+                      @if (getAccountForEmail(item); as acct) {
+                        <span class="acct-tag" [style.border-color]="acct.color">
+                          <span class="acct-dot" [style.background-color]="acct.color"></span>
+                          {{ acct.label }}
+                        </span>
+                      }
+                      <button
+                        mat-icon-button
+                        (click)="archiveEmail(item, $event)"
+                        matTooltip="Archive"
+                        aria-label="Archive email"
+                      >
+                        <mat-icon>archive</mat-icon>
+                      </button>
+                    </div>
+                  </div>
+
+                  @if (isEmailExpanded(item.raw.id)) {
+                    <div class="email-expanded-body">
+                      <div class="travel-itinerary-grid">
+                        @if (item.travelMeta?.departureTime; as dep) {
+                          <div class="travel-detail-box">
+                            <span class="metric-caption">{{
+                              item.travelMeta?.kind === 'Hotel' ? 'Check-In' : 'Departure'
+                            }}</span>
+                            <strong>{{ dep }}</strong>
+                          </div>
+                        }
+                        @if (item.travelMeta?.arrivalTime; as arr) {
+                          <div class="travel-detail-box">
+                            <span class="metric-caption">{{
+                              item.travelMeta?.kind === 'Hotel' ? 'Check-Out' : 'Arrival'
+                            }}</span>
+                            <strong>{{ arr }}</strong>
+                          </div>
+                        }
+                        @if (item.travelMeta?.flightOrTrainNumber; as flt) {
+                          <div class="travel-detail-box">
+                            <span class="metric-caption">Flight / Route #</span>
+                            <strong class="mono">{{ flt }}</strong>
+                          </div>
+                        }
+                        @if (item.travelMeta?.seatOrRoom; as seat) {
+                          <div class="travel-detail-box">
+                            <span class="metric-caption">{{
+                              item.travelMeta?.kind === 'Hotel' ? 'Room / Unit' : 'Seat'
+                            }}</span>
+                            <strong>{{ seat }}</strong>
+                          </div>
+                        }
+                        @if (item.travelMeta?.boardingGroup; as grp) {
+                          <div class="travel-detail-box">
+                            <span class="metric-caption">Boarding</span>
+                            <strong>Group {{ grp }}</strong>
+                          </div>
+                        }
+                      </div>
+
+                      <div class="expanded-viewer-wrap">
+                        <app-email-html-viewer [email]="item.raw" />
+                      </div>
+
+                      <div class="stream-actions">
+                        @if (item.travelMeta?.checkinUrl; as checkinUrl) {
+                          <a
+                            mat-flat-button
+                            color="primary"
+                            [href]="checkinUrl"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            (click)="$event.stopPropagation()"
+                          >
+                            <mat-icon>airplane_ticket</mat-icon>
+                            {{
+                              item.travelMeta?.status === 'Check-In Open'
+                                ? 'Check In Now'
+                                : 'Manage Trip'
+                            }}
+                          </a>
+                        }
+                        @if (item.travelMeta?.confirmationCode; as pnr) {
+                          <button
+                            mat-stroked-button
+                            (click)="copyConfirmationCode(pnr, $event)"
+                          >
+                            <mat-icon>content_copy</mat-icon>
+                            Copy PNR ({{ pnr }})
+                          </button>
+                        }
+                        @if (pwaService.supportsNativeShare) {
+                          <button
+                            mat-stroked-button
+                            (click)="shareEmail(item, $event)"
+                            matTooltip="Share via OS share sheet"
+                          >
+                            <mat-icon>share</mat-icon>
+                            Share
+                          </button>
+                        }
+                        <button
+                          mat-stroked-button
+                          (click)="copyEmailJson(item, $event)"
+                          matTooltip="Copy message JSON for tests or GitHub issues"
+                        >
+                          <mat-icon>data_object</mat-icon>
+                          Copy JSON
+                        </button>
+                        <button mat-stroked-button (click)="openForwardModal(item, $event)">
+                          <mat-icon>forward</mat-icon>
+                          Forward
+                        </button>
+                        <button
+                          mat-stroked-button
+                          (click)="archiveEmail(item, $event)"
+                        >
+                          <mat-icon>archive</mat-icon>
+                          Archive
+                        </button>
+                      </div>
+                    </div>
+                  }
+                </mat-card>
+              } @empty {
+                <div class="empty-state">
+                  <mat-icon>flight_takeoff</mat-icon>
+                  <p>No active flights, hotel stays, or trips in your inbox.</p>
+                </div>
+              }
+            </div>
+          </section>
+        }
+
+        <!-- ======================================================= -->
         <!-- 2. NOTIFICATIONS ROLLUP UI (GitHub, CI/CD)              -->
         <!-- ======================================================= -->
         @case ('notifications_rollup') {
@@ -619,6 +852,9 @@
                             >
                               {{ item.notificationMeta?.statusBadge }}
                             </span>
+                            @if (item.notificationMeta?.githubReason; as ghReason) {
+                              <span class="schema-meta-chip mono">{{ ghReason }}</span>
+                            }
                             @if (item.notificationMeta?.referenceId; as refId) {
                               <span class="notif-ref mono">{{ refId }}</span>
                             }
@@ -863,8 +1099,17 @@
                           [href]="unsubUrl"
                           target="_blank"
                           rel="noopener noreferrer"
+                          [matTooltip]="
+                            activeNl.newsletterMeta?.oneClickUnsubscribe
+                              ? 'RFC 8058 One-Click Unsubscribe supported'
+                              : 'Open unsubscribe link'
+                          "
                         >
-                          Unsubscribe
+                          {{
+                            activeNl.newsletterMeta?.oneClickUnsubscribe
+                              ? 'One-Click Unsubscribe'
+                              : 'Unsubscribe'
+                          }}
                         </a>
                       }
                     </div>
@@ -1592,6 +1837,9 @@
                           <p class="event-meta-line">
                             <mat-icon class="inline-icon">schedule</mat-icon>
                             <strong>When:</strong> {{ item.eventMeta?.startTime }}
+                            @if (item.eventMeta?.endTime; as endT) {
+                              <span> – {{ endT }}</span>
+                            }
                           </p>
                           <p class="event-meta-line">
                             <mat-icon class="inline-icon">location_on</mat-icon>
@@ -1601,6 +1849,23 @@
                             <mat-icon class="inline-icon">person</mat-icon>
                             <strong>Organizer:</strong> {{ item.eventMeta?.organizer }}
                           </p>
+                          @if (
+                            item.eventMeta?.seatInfo ||
+                            item.eventMeta?.partySize ||
+                            item.eventMeta?.reservationNumber
+                          ) {
+                            <div class="event-schema-chips">
+                              @if (item.eventMeta?.seatInfo; as seat) {
+                                <span class="schema-meta-chip mono">{{ seat }}</span>
+                              }
+                              @if (item.eventMeta?.partySize; as size) {
+                                <span class="schema-meta-chip">Party of {{ size }}</span>
+                              }
+                              @if (item.eventMeta?.reservationNumber; as resNum) {
+                                <span class="schema-meta-chip mono">Res #{{ resNum }}</span>
+                              }
+                            </div>
+                          }
                         </div>
 
                         <div class="event-actions">
@@ -2107,6 +2372,18 @@
                       </div>
 
                       <div class="stream-actions">
+                        @if (item.primaryAction; as act) {
+                          <a
+                            mat-stroked-button
+                            [href]="act.url"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            (click)="$event.stopPropagation()"
+                          >
+                            <mat-icon>bolt</mat-icon>
+                            {{ act.label }}
+                          </a>
+                        }
                         @if (pwaService.supportsNativeShare) {
                           <button
                             mat-stroked-button
