@@ -266,8 +266,24 @@ export class CategoryRegistryService {
           return true;
         }
 
+        const fullText = `${email.subject} ${email.snippet} ${email.bodyText}`;
+        const isPokemonCenter =
+          fromEmail.includes('pokemoncenter.com') ||
+          /pok[eé]mon\s*center/i.test(email.fromName);
+        const isRedRiderLegLamps =
+          fromEmail.includes('redriderleglamps.com') ||
+          /red\s*rider\s*leg\s*lamps?/i.test(email.fromName);
+        if (
+          (isPokemonCenter || isRedRiderLegLamps) &&
+          /\b(order\s*#\s*[a-z0-9-]+|order\s+(?:number|id)\s*[:#]?\s*[a-z0-9-]+|order confirmation|order confirmed|order received|thank(?:s| you) for your (?:order|purchase)|pre-?order|shipping confirmation|shipping update|shipment|tracking|has shipped|is on (?:its|the) way|out for delivery|delivered|fulfilled|receipt)\b/i.test(
+            fullText
+          )
+        ) {
+          return true;
+        }
+
         const orderSubjectPattern =
-          /\b(order confirmed|we got your order|thanks for your order|your order|has shipped|on its way|ready for pickup|ready for drive up|out for delivery|delivered|shipment|tracking number|package from|dispatch confirmation)\b/i;
+          /\b(order confirmed|order confirmation|order received|order\s*#[a-z0-9-]{4,}|we got your order|thanks for your order|thank(?:s| you) for your purchase|your order|pre-?order confirmation|has shipped|shipping confirmation|shipping update|on its way|on the way|ready for pickup|ready for drive up|out for delivery|delivered|shipment|tracking number|package from|dispatch confirmation)\b/i;
         const trackingIdPattern = /\b(1Z[A-Z0-9]{16}|TBA\d{10,15})\b/;
         return orderSubjectPattern.test(subject) || trackingIdPattern.test(combined);
       },
@@ -281,11 +297,20 @@ export class CategoryRegistryService {
           /\b(usps\s+informed\s+delivery|informed delivery daily digest)\b/i.test(
             `${email.fromName} ${email.subject} ${email.snippet}`
           );
+        const isPokemonCenter =
+          fromEmail.includes('pokemoncenter.com') ||
+          /pok[eé]mon\s*center/i.test(email.fromName);
+        const isRedRiderLegLamps =
+          fromEmail.includes('redriderleglamps.com') ||
+          /red\s*rider\s*leg\s*lamps?/i.test(email.fromName);
         const jsonLdOrder = this.extractSchemaOrgJsonLd(email.bodyHtml);
 
         const orderNumMatch =
-          combined.match(/order\s*(?:#|number|id)?\s*[:#]?\s*([A-Z0-9-]{5,24})/i) ||
-          combined.match(/#(\d{3}-\d{7}-\d{7}|\d{5,15})/);
+          combined.match(
+            /\border\s*(?:confirmation\s*)?(?:#|number|id)\s*[:#]?\s*((?=[A-Z0-9-]*\d)[A-Z0-9-]{4,24})/i
+          ) ||
+          combined.match(/\border\s+((?=[A-Z0-9-]*\d)[A-Z0-9-]{5,24})\b/i) ||
+          combined.match(/#(\d{3}-\d{7}-\d{7}|(?=[A-Z0-9-]*\d)[A-Z0-9-]{4,18})/);
         const upsMatch = combined.match(/\b(1Z[A-Z0-9]{16})\b/);
         const amazonMatch = combined.match(/\b(TBA\d{10,15})\b/);
         const uspsTrackingMatch = combined.match(/\b(9[2-5]\d{18,20})\b/);
@@ -369,6 +394,10 @@ export class CategoryRegistryService {
           ? 'USPS Informed Delivery'
           : fromEmail.includes('target.com')
           ? 'Target'
+          : isPokemonCenter
+          ? 'Pokémon Center'
+          : isRedRiderLegLamps
+          ? 'Red Rider Leg Lamps'
           : this.cleanSenderBrand(email.fromName, email.fromEmail);
 
         const defaultOrderNumber = isUspsInformedDelivery

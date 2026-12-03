@@ -1192,4 +1192,99 @@ describe('Mail Forge — AppComponent & CategoryRegistryService', () => {
     expect(nextdoor.categoryId).toBe('newsletters');
     expect(nextdoor.newsletterMeta?.publication).toBe('Nextdoor');
   });
+
+  it('should classify Pokémon Center and Red Rider Leg Lamps order emails as Orders while excluding promos', () => {
+    const registry = TestBed.inject(CategoryRegistryService);
+
+    const pokemonOrder = registry.categorize({
+      id: 'ord_pokemon_1',
+      threadId: 'th_pk1',
+      accountId: 'acct_commerce',
+      accountEmail: 'nick.shopping@gmail.com',
+      fromName: 'Pokémon Center',
+      fromEmail: 'orders@pokemoncenter.com',
+      toEmail: 'nick.shopping@gmail.com',
+      subject: 'Order Confirmation #PC-98412045',
+      snippet: 'Thank you for your Pokémon Center preorder!',
+      bodyText:
+        'Order #PC-98412045\nItem: Pikachu Sitting Cuties Plush + Booster Bundle\nTotal: $59.98',
+      bodyHtml: '',
+      timestamp: '2026-12-03T12:00:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {},
+    });
+    expect(pokemonOrder.categoryId).toBe('orders');
+    expect(pokemonOrder.orderMeta?.merchant).toBe('Pokémon Center');
+    expect(pokemonOrder.orderMeta?.orderNumber).toBe('PC-98412045');
+
+    const pokemonPromo = registry.categorize({
+      id: 'promo_pokemon_1',
+      threadId: 'th_pkp1',
+      accountId: 'acct_commerce',
+      accountEmail: 'nick.shopping@gmail.com',
+      fromName: 'Pokémon Center',
+      fromEmail: 'news@pokemoncenter.com',
+      toEmail: 'nick.shopping@gmail.com',
+      subject: 'New Holiday Plush Collection — Shop Now!',
+      snippet: 'Free shipping on orders over $20 for a limited time.',
+      bodyText: 'Shop now and enjoy free shipping on our holiday plush collection.',
+      bodyHtml: '',
+      timestamp: '2026-12-03T11:00:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD', 'CATEGORY_PROMOTIONS'],
+      headers: { 'list-unsubscribe': '<https://pokemoncenter.com/unsub>' },
+    });
+    expect(pokemonPromo.categoryId).toBe('promotions');
+
+    const redRiderOrder = registry.categorize({
+      id: 'ord_redrider_1',
+      threadId: 'th_rr1',
+      accountId: 'acct_commerce',
+      accountEmail: 'nick.shopping@gmail.com',
+      fromName: 'Red Rider Leg Lamps',
+      fromEmail: 'orders@redriderleglamps.com',
+      toEmail: 'nick.shopping@gmail.com',
+      subject: 'Order #4821 confirmed — Thank you for your purchase!',
+      snippet: 'We are getting your Major Award Leg Lamp ready to ship.',
+      bodyText:
+        'Order #4821\nItem: 45-Inch Full Size Major Award Leg Lamp\nCarrier: UPS\nTracking number: 1Z999AA10987654321\nTotal: $249.00',
+      bodyHtml: '',
+      timestamp: '2026-12-03T12:15:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD'],
+      headers: {},
+    });
+    expect(redRiderOrder.categoryId).toBe('orders');
+    expect(redRiderOrder.orderMeta?.merchant).toBe('Red Rider Leg Lamps');
+    expect(redRiderOrder.orderMeta?.orderNumber).toBe('4821');
+    expect(redRiderOrder.orderMeta?.carrier).toBe('UPS');
+
+    const redRiderPromo = registry.categorize({
+      id: 'promo_redrider_1',
+      threadId: 'th_rrp1',
+      accountId: 'acct_commerce',
+      accountEmail: 'nick.shopping@gmail.com',
+      fromName: 'Red Rider Leg Lamps',
+      fromEmail: 'deals@redriderleglamps.com',
+      toEmail: 'nick.shopping@gmail.com',
+      subject: 'Save 15% Off Holiday Leg Lamps!',
+      snippet: 'Use code FRAGILE15 at checkout.',
+      bodyText: 'Save 15% off all leg lamps this weekend. Use code FRAGILE15.',
+      bodyHtml: '',
+      timestamp: '2026-12-03T09:00:00Z',
+      unread: true,
+      starred: false,
+      archived: false,
+      labels: ['INBOX', 'UNREAD', 'CATEGORY_PROMOTIONS'],
+      headers: { 'list-unsubscribe': '<https://redriderleglamps.com/unsub>' },
+    });
+    expect(redRiderPromo.categoryId).toBe('promotions');
+  });
 });
